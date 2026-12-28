@@ -1,0 +1,221 @@
+// A progressive path tracer. Every frame sends one more random light path
+// through each pixel and averages it into the picture, so the noise melts
+// away while you watch: global illumination, colour bleeding, a mirror, and
+// glass that focuses light into a caustic.
+//
+// Drag across the canvas to move the camera.
+
+struct Vec3 { x: float, y: float, z: float }
+struct Hit { t: float, n: Vec3, id: int }
+
+const SIZE = 256;
+const BOUNCES = 5;
+const FIREFLY = 5.0;      // brightest single sample allowed; tames rare, very bright paths
+const PI = 3.141592653589793;
+const EPS = 0.0005;
+const NONE = 1e30;
+
+// Surface ids.
+const MISS = 0;
+const WHITE = 1;
+const RED = 2;
+const GREEN = 3;
+const LAMP = 4;
+const MIRROR = 5;
+const GLASS = 6;
+
+// The room spans [-1, 1] on x and z and [0, 2] on y.
+const LAMP_HALF = 0.38;
+const LAMP_Y = 1.998;
+const LAMP_POWER = 7.5;
+const MIRROR_AT = Vec3(-0.45, 0.42, -0.35);
+const MIRROR_R = 0.42;
+const GLASS_AT = Vec3(0.46, 0.36, 0.32);
+const GLASS_R = 0.36;
+const IOR = 1.5;
+
+fn dot(a: Vec3, b: Vec3) -> float { return a.x * b.x + a.y * b.y + a.z * b.z; }
+fn length(v: Vec3) -> float { return sqrt(dot(v, v)); }
+fn normalize(v: Vec3) -> Vec3 { return v / length(v); }
+fn cross(a: Vec3, b: Vec3) -> Vec3 { return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+fn reflect(d: Vec3, n: Vec3) -> Vec3 { return d - n * (2.0 * dot(d, n)); }
+
+// Distance along the ray to a sphere, or NONE.
+fn hit_sphere(ro: Vec3, rd: Vec3, centre: Vec3, radius: float) -> float {
+  let oc = ro - centre;
+  let b = dot(oc, rd);
+  let disc = b * b - dot(oc, oc) + radius * radius;
+  if disc < 0.0 { return NONE; }
+  let root = sqrt(disc);
+  if -b - root > EPS { return -b - root; }
+  return -b + root > EPS ? -b + root : NONE;
+}
+
+// Distance at which a ray leaves the slab lo..hi along one axis.
+fn exit_slab(o: float, d: float, lo: float, hi: float) -> float {
+  if d > 0.0 { return (hi - o) / d; }
+  return d < 0.0 ? (lo - o) / d : NONE;
+}
+
+fn intersect(ro: Vec3, rd: Vec3) -> Hit {
+  // The room is convex, so the wall a ray hits is simply the first one it exits through.
+  let tx = exit_slab(ro.x, rd.x, -1.0, 1.0);
+  let ty = exit_slab(ro.y, rd.y, 0.0, 2.0);
+  let tz = exit_slab(ro.z, rd.z, -1.0, 1.0);
+  let hit = Hit(NONE, Vec3(0, 0, 0), MISS);
+  if tx < ty && tx < tz {
+    hit = rd.x > 0.0 ? Hit(tx, Vec3(-1, 0, 0), GREEN) : Hit(tx, Vec3(1, 0, 0), RED);
+  } else if ty < tz {
+    if rd.y < 0.0 {
+      hit = Hit(ty, Vec3(0, 1, 0), WHITE);
+    } else {
+      let lx = ro.x + rd.x * ty;
+      let lz = ro.z + rd.z * ty;
+      hit = Hit(ty, Vec3(0, -1, 0), abs(lx) < LAMP_HALF && abs(lz) < LAMP_HALF ? LAMP : WHITE);
+    }
+  } else {
+    // The front wall only exists for light bouncing around inside; the camera looks straight through it.
+    hit = rd.z < 0.0 ? Hit(tz, Vec3(0, 0, 1), WHITE) : Hit(tz, Vec3(0, 0, -1), WHITE);
+  }
+
+  let tm = hit_sphere(ro, rd, MIRROR_AT, MIRROR_R);
+  if tm < hit.t { hit = Hit(tm, (ro + rd * tm - MIRROR_AT) / MIRROR_R, MIRROR); }
+  let tg = hit_sphere(ro, rd, GLASS_AT, GLASS_R);
+  if tg < hit.t { hit = Hit(tg, (ro + rd * tg - GLASS_AT) / GLASS_R, GLASS); }
+  return hit;
+}
+
+// Only the two spheres can stand between a surface and the lamp.
+fn in_shadow(p: Vec3, dir: Vec3, dist: float) -> bool {
+  return hit_sphere(p, dir, MIRROR_AT, MIRROR_R) < dist || hit_sphere(p, dir, GLASS_AT, GLASS_R) < dist;
+}
+
+// A random direction around n, weighted by the cosine of its angle to n.
+fn scatter(n: Vec3) -> Vec3 {
+  let z = 2.0 * rand() - 1.0;
+  let a = 2.0 * PI * rand();
+  let r = sqrt(1.0 - z * z);
+  return normalize(n + Vec3(r * cos(a), r * sin(a), z) * 0.999);
+}
+
+fn albedo(id: int) -> Vec3 {
+  if id == RED { return Vec3(0.66, 0.07, 0.06); }
+  return id == GREEN ? Vec3(0.13, 0.46, 0.1) : Vec3(0.74, 0.73, 0.7);
+}
+
+// Light arriving at p straight from a random point on the lamp.
+fn direct_light(p: Vec3, n: Vec3) -> float {
+  let q = Vec3((2.0 * rand() - 1.0) * LAMP_HALF, LAMP_Y, (2.0 * rand() - 1.0) * LAMP_HALF);
+  let to_lamp = q - p;
+  let dist = length(to_lamp);
+  let dir = to_lamp / dist;
+  let cos_surface = dot(n, dir);
+  if cos_surface <= 0.0 || dir.y <= 0.0 || in_shadow(p, dir, dist) { return 0.0; }
+  let area = 4.0 * LAMP_HALF * LAMP_HALF;
+  return LAMP_POWER * cos_surface * dir.y * area / (PI * dist * dist);
+}
+
+fn radiance(origin: Vec3, direction: Vec3) -> Vec3 {
+  let ro = origin;
+  let rd = direction;
+  let light = Vec3(0, 0, 0);
+  let throughput = Vec3(1, 1, 1);
+  // The lamp is sampled explicitly at diffuse hits; it only counts when seen directly or via a specular bounce.
+  let sharp = true;
+
+  for bounce in 0..BOUNCES {
+    let hit = intersect(ro, rd);
+    if hit.id == MISS { break; }
+    let p = ro + rd * hit.t;
+
+    if hit.id == LAMP {
+      if sharp { light += throughput * LAMP_POWER; }
+      break;
+    }
+    if hit.id == MIRROR {
+      throughput = throughput * Vec3(0.95, 0.93, 0.88);
+      ro = p + hit.n * EPS;
+      rd = reflect(rd, hit.n);
+    } else if hit.id == GLASS {
+      // Refract by Snell's law; reflect instead with the probability Schlick's approximation gives.
+      let entering = dot(rd, hit.n) < 0.0;
+      let n = entering ? hit.n : -hit.n;
+      let eta = entering ? 1.0 / IOR : IOR;
+      let cos_in = -dot(rd, n);
+      let k = 1.0 - eta * eta * (1.0 - cos_in * cos_in);
+      let r0 = (1.0 - IOR) / (1.0 + IOR);
+      let m = 1.0 - cos_in;
+      let reflectance = r0 * r0 + (1.0 - r0 * r0) * m * m * m * m * m;
+      if k < 0.0 || rand() < reflectance {
+        ro = p + n * EPS;
+        rd = reflect(rd, n);
+      } else {
+        ro = p - n * EPS;
+        rd = normalize(rd * eta + n * (eta * cos_in - sqrt(k)));
+      }
+    } else {
+      throughput = throughput * albedo(hit.id);
+      light += throughput * direct_light(p + hit.n * EPS, hit.n);
+      ro = p + hit.n * EPS;
+      rd = scatter(hit.n);
+      sharp = false;
+      continue;
+    }
+    sharp = true;
+  }
+  return light;
+}
+
+let sum = [0.0; SIZE * SIZE * 3];
+let passes = 0;
+let yaw = 0.0;
+let pitch = 0.0;
+let last_x = 0.0;
+let last_y = 0.0;
+let dragging = false;
+
+fn init() { screen(SIZE, SIZE); }
+
+fn restart() {
+  for i in 0..len(sum) { sum[i] = 0.0; }
+  passes = 0;
+}
+
+// Filmic tone curve (Narkowicz's ACES fit) followed by gamma.
+fn tone(x: float) -> float {
+  return sqrt(clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0));
+}
+
+fn frame(time: float) {
+  if mouse_down() {
+    if dragging && (mouse_x() != last_x || mouse_y() != last_y) {
+      yaw = clamp(yaw - (mouse_x() - last_x) * 0.004, -0.5, 0.5);
+      pitch = clamp(pitch + (mouse_y() - last_y) * 0.004, -0.3, 0.35);
+      restart();
+    }
+    last_x = mouse_x();
+    last_y = mouse_y();
+  }
+  dragging = mouse_down();
+
+  let target = Vec3(0, 1, 0);
+  let eye = target + Vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * 3.55;
+  let forward = normalize(target - eye);
+  let right = normalize(cross(forward, Vec3(0, 1, 0)));
+  let up = cross(right, forward);
+
+  passes += 1;
+  for y in 0..SIZE {
+    for x in 0..SIZE {
+      // Jittering the ray inside its pixel anti-aliases the image for free.
+      let u = (2.0 * (x + rand()) - SIZE) / SIZE;
+      let v = (SIZE - 2.0 * (y + rand())) / SIZE;
+      let c = radiance(eye, normalize(forward * 2.55 + right * u + up * v));
+      let i = (y * SIZE + x) * 3;
+      sum[i] += min(c.x, FIREFLY);
+      sum[i + 1] += min(c.y, FIREFLY);
+      sum[i + 2] += min(c.z, FIREFLY);
+      pixel(x, y, rgb(tone(sum[i] / passes), tone(sum[i + 1] / passes), tone(sum[i + 2] / passes)));
+    }
+  }
+}

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Write Flint, a typed language for interactive graphics and simulations. Compile to WebAssembly, run locally and save the pixels as PNG.">
+<title>Flint • WebAssembly graphics playground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e8a33d' d='M16 2 30 16 16 30 2 16z'/%3E%3Cpath fill='%23fff' opacity='.85' d='M16 9 23 16 16 23 9 16z'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header id="topbar">
+  <div id="brand">
+    <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><path fill="#e8a33d" d="M16 2 30 16 16 30 2 16z"/><path fill="#fff" opacity=".85" d="M16 9 23 16 16 23 9 16z"/></svg>
+    <a id="brand-name" aria-label="Flint home" href="https://nexushubs.github.io/flint/">flint</a>
+    <span id="brand-tag">graphics and simulations in WebAssembly</span>
+  </div>
+  <div id="actions">
+    <select id="example-picker" aria-label="Load an example or your draft"></select>
+    <button id="pause-btn" title="Pause or resume the animation (Space)">pause</button>
+    <button id="restart-btn" title="Restart the program from t = 0 (R)">restart</button>
+    <button id="source-btn" title="Save the current Flint source">source ↓</button>
+    <button id="png-btn" title="Save the current frame as a PNG" disabled>png ↓</button>
+    <button id="download-btn" title="Download the compiled .wasm binary">wasm&nbsp;↓</button>
+    <button id="reference-link" aria-haspopup="dialog">reference</button>
+  </div>
+</header>
+<main id="workspace">
+  <section id="editor-pane">
+    <div id="editor">
+      <div id="gutter" aria-hidden="true"></div>
+      <div id="code-stack">
+        <pre id="highlight-layer" aria-hidden="true"></pre>
+        <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Flint source code"></textarea>
+        <div id="errline" hidden></div>
+      </div>
+    </div>
+  </section>
+  <section id="output-pane">
+    <div id="canvas-wrap">
+      <canvas id="screen" hidden aria-label="Program output"></canvas>
+      <div id="canvas-empty" hidden>this program has no canvas — see the console below</div>
+    </div>
+    <div id="stats"></div>
+    <div id="health" role="status" class="visually-hidden"></div>
+    <nav id="tabs" aria-label="Program details">
+      <button class="tab" data-tab="console">console</button>
+      <button class="tab" data-tab="problems">problems<span id="problem-count"></span></button>
+      <button class="tab" data-tab="wat">wat</button>
+    </nav>
+    <div id="panels">
+      <div id="panel-console" class="panel"><pre id="console-out"></pre></div>
+      <div id="panel-problems" class="panel" hidden><div id="problems-list"></div></div>
+      <div id="panel-wat" class="panel" hidden><pre id="wat-out"></pre></div>
+    </div>
+  </section>
+</main>
+<dialog id="reference" aria-labelledby="reference-title">
+  <div id="reference-card">
+    <button id="reference-close" title="Close (Esc)">×</button>
+    <h1 id="reference-title">Flint in five minutes</h1>
+    <div id="reference-body"></div>
+  </div>
+</dialog>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

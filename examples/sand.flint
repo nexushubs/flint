@@ -1,0 +1,177 @@
+// A falling-sand toy. Four materials obey tiny local rules: sand sinks and
+// piles, water flows and floods, stone is forever, fire climbs, flickers and
+// dies on contact with water.
+//
+// Click or drag to paint. The strip along the bottom of the canvas is the
+// palette — click there to choose a material, click anywhere else to paint it.
+
+const W = 240;
+const H = 180;
+const PALETTE = 14; // height of the palette strip at the bottom
+
+const EMPTY = 0;
+const SAND = 1;
+const WATER = 2;
+const STONE = 3;
+const FIRE = 4;
+
+const BRIGHT = 8; // per-cell brightness variation, in the upper bits
+
+fn cell(mat: int, shade: int) -> int { return mat | shade << BRIGHT; }
+fn material(c: int) -> int { return c & 255; }
+fn shade_of(c: int) -> int { return c >>> BRIGHT; }
+
+let cells = [0; W * H];
+let brush = SAND;
+
+fn init() {
+  screen(W, H);
+  seed(1234);
+  // A terrain silhouette to start from.
+  for x in 0..W {
+    let h = 30 + int(14.0 * sin(x * 0.05) + 8.0 * sin(x * 0.13 + 2.0));
+    for y in H - PALETTE - h..H - PALETTE {
+      cells[y * W + x] = cell(STONE, int(rand() * 16.0));
+    }
+  }
+}
+
+fn at(x: int, y: int) -> int { return cells[y * W + x]; }
+
+fn swap(ax: int, ay: int, bx: int, by: int) {
+  let tmp = at(ax, ay);
+  cells[ay * W + ax] = at(bx, by);
+  cells[by * W + bx] = tmp;
+}
+
+fn fall(x: int, y: int, vx: int, vy: int, dx: int, dy: int, into_water: bool) -> bool {
+  let tx = vx + dx;
+  let ty = vy + dy;
+  if tx < 1 || tx >= W - 1 || ty < 1 || ty >= H - PALETTE - 1 { return false; }
+  let below = material(at(tx, ty));
+  if below == EMPTY || (into_water && below == WATER) {
+    swap(x, y, tx, ty);
+    return true;
+  }
+  return false;
+}
+
+fn update_cell(x: int, y: int, vx: int, vy: int, time: float) {
+  let m = material(at(x, y));
+  if m == EMPTY || m == STONE { return; }
+  let dir = rand() < 0.5 ? 1 : -1;
+
+  if m == SAND {
+    if fall(x, y, vx, vy, 0, 1, true) { return; }
+    if fall(x, y, vx, vy, dir, 1, true) { return; }
+    fall(x, y, vx, vy, -dir, 1, true);
+  } else if m == WATER {
+    if fall(x, y, vx, vy, 0, 1, false) { return; }
+    if fall(x, y, vx, vy, dir, 1, false) { return; }
+    if fall(x, y, vx, vy, -dir, 1, false) { return; }
+    // Spread sideways when supported.
+    if fall(x, y, vx, vy, dir, 0, false) { return; }
+    fall(x, y, vx, vy, -dir, 0, false);
+  } else if m == FIRE {
+    if material(at(x, y + 1)) == WATER || material(at(x, y - 1)) == WATER || material(at(x + 1, y)) == WATER || material(at(x - 1, y)) == WATER {
+      cells[y * W + x] = EMPTY; // extinguished
+      return;
+    }
+    if rand() < 0.04 { cells[y * W + x] = EMPTY; return; }
+    let drift = int(rand() * 3.0) - 1;
+    let nx = x + drift;
+    if y > 1 && nx >= 1 && nx < W - 1 && material(at(nx, y - 1)) == EMPTY {
+      swap(x, y, x + drift, y - 1);
+      // Flicker the brightness as it rises.
+      cells[(y - 1) * W + x + drift] = cell(FIRE, int(rand() * 24.0));
+    }
+  }
+}
+
+fn frame(time: float) {
+  // The palette strip is reserved; only the area above it is simulated.
+  if mouse_down() && mouse_y() < H - PALETTE - 1.0 {
+    let cx = int(mouse_x());
+    let cy = int(mouse_y());
+    for dy in -2..3 {
+      for dx in -2..3 {
+        if dx * dx + dy * dy > 7 { continue; }
+        let px = cx + dx;
+        let py = cy + dy;
+        if px < 1 || px >= W - 1 || py < 1 || py >= H - PALETTE - 1 { continue; }
+        let shade = int(rand() * 16.0);
+        cells[py * W + px] = brush == EMPTY ? EMPTY : cell(brush, brush == FIRE ? int(rand() * 24.0) : shade);
+      }
+    }
+  }
+
+  // Sweep bottom-to-top so falling particles move once per frame;
+  // alternate the horizontal direction so piles don't lean.
+  for y_rev in 0..H - PALETTE - 1 {
+    let y = H - PALETTE - 2 - y_rev;
+    if y_rev % 2 == 0 {
+      for x in 1..W - 1 { update_cell(x, y, x, y, time); }
+    } else {
+      for x in 1..W - 1 { update_cell(W - 1 - x, y, W - 1 - x, y, time); }
+    }
+  }
+
+  for y in 0..H - PALETTE {
+    for x in 0..W {
+      let c = at(x, y);
+      let shade = shade_of(c);
+      let m = material(c);
+      let r = 0.0;
+      let g = 0.0;
+      let b = 0.0;
+      if m == EMPTY {
+        let dusk = 1.0 - float(y) / H;
+        r = 0.05 * dusk + 0.01;
+        g = 0.07 * dusk + 0.015;
+        b = 0.16 * dusk + 0.03;
+      } else if m == SAND {
+        r = 0.72 + 0.012 * shade;
+        g = 0.52 + 0.01 * shade;
+        b = 0.24 + 0.006 * shade;
+      } else if m == WATER {
+        let wave = 0.06 * sin(float(x) * 0.4 + time * 3.0 + float(y) * 0.7);
+        r = 0.05 + wave;
+        g = 0.22 + wave + 0.015 * shade;
+        b = 0.55 + 0.02 * shade;
+      } else if m == STONE {
+        r = 0.32 + 0.012 * shade;
+        g = 0.3 + 0.012 * shade;
+        b = 0.33 + 0.012 * shade;
+      } else {
+        let heat = 1.0 - float(shade) / 24.0;
+        r = 0.95;
+        g = 0.35 + 0.5 * heat;
+        b = 0.1 * heat;
+      }
+      pixel(x, y, rgb(r, g, b));
+    }
+  }
+
+  // Palette strip: sand, water, stone, fire, eraser.
+  for x in 0..W {
+    let seg = x * 5 / W;
+    let active = seg == brush - 1 || (brush == EMPTY && seg == 4);
+    for y in H - PALETTE..H {
+      let edge = y == H - PALETTE ? active ? 1.0 : 0.25 : 0.0;
+      let t = edge;
+      let r = 0.0;
+      let g = 0.0;
+      let b = 0.0;
+      if seg == 0 { r = 0.72; g = 0.52; b = 0.24; }
+      if seg == 1 { r = 0.05; g = 0.22; b = 0.55; }
+      if seg == 2 { r = 0.33; g = 0.31; b = 0.34; }
+      if seg == 3 { r = 0.95; g = 0.5; b = 0.1; }
+      if seg == 4 { r = 0.12; g = 0.12; b = 0.16; }
+      pixel(x, y, rgb(r * (0.4 + 0.6 * t), g * (0.4 + 0.6 * t), b * (0.4 + 0.6 * t)));
+    }
+  }
+  if mouse_down() && mouse_y() >= H - PALETTE - 1.0 && mouse_y() < H - 2.0 {
+    let seg = int(mouse_x()) * 5 / W;
+    brush = seg == 4 ? EMPTY : seg + 1;
+  }
+}

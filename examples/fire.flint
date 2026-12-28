@@ -1,0 +1,62 @@
+// The fire effect from the original Doom (1993): heat lives at the bottom,
+// and each pixel copies the heat of the pixel beneath it, minus a little
+// random decay. Fire is just bookkeeping.
+//
+// Hold the mouse down to drop fire wherever you like.
+
+const W = 240;
+const H = 160;
+const HEAT_MAX = 36;
+
+let heat = [0; W * H];
+let palette = [0; HEAT_MAX + 1];
+
+fn init() {
+  screen(W, H);
+  seed(31337);
+  // The classic Doom palette: black to red to yellow to white.
+  for i in 0..HEAT_MAX + 1 {
+    let t = float(i) / HEAT_MAX;
+    let r = clamp(3.2 * t, 0.0, 1.0);
+    let g = clamp(3.2 * t - 0.8, 0.0, 1.0) * clamp(3.2 * t - 0.8, 0.0, 1.0);
+    let b = clamp(5.0 * t - 2.6, 0.0, 1.0);
+    palette[i] = rgb(r, g, b * b);
+  }
+}
+
+fn frame(time: float) {
+  // The bottom row is an infinite bed of embers.
+  for x in 0..W {
+    heat[(H - 1) * W + x] = HEAT_MAX;
+  }
+
+  if mouse_down() {
+    let cx = int(mouse_x());
+    let cy = int(mouse_y());
+    for dy in -6..7 {
+      for dx in -6..7 {
+        if dx * dx + dy * dy > 42 { continue; }
+        let px = cx + dx;
+        let py = cy + dy;
+        if px >= 0 && px < W && py >= 0 && py < H { heat[py * W + px] = HEAT_MAX; }
+      }
+    }
+  }
+
+  // Fire climbs: each pixel inherits from the one below, slightly dimmed and sideways-drifted.
+  for y in 0..H - 1 {
+    for x in 0..W {
+      let below = heat[(y + 1) * W + x];
+      if below == 0 { continue; }
+      let decay = int(rand() * 3.0);
+      let drift = int(rand() * 3.0) - 1;
+      let tx = x + drift;
+      if tx < 0 || tx >= W { continue; }
+      heat[y * W + tx] = max(below - decay, 0);
+    }
+  }
+
+  for i in 0..len(heat) {
+    pixel(i % W, i / W, palette[heat[i]]);
+  }
+}

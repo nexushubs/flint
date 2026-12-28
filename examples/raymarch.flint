@@ -1,0 +1,180 @@
+// Raymarching a signed-distance field: three blobs that melt into each other
+// above a polished checkerboard, with soft shadows, reflections and fog.
+//
+// `Vec3` is an ordinary struct. Because all of its fields are floats, the
+// arithmetic operators apply to it component-wise, and because structs are
+// plain values it compiles down to three WebAssembly locals: no allocation.
+
+struct Vec3 { x: float, y: float, z: float }
+struct Span { near: float, far: float }
+struct Hit { t: float, id: int }
+
+const W = 320;
+const H = 200;
+const FAR = 60.0;
+const FLOOR = -1.25;
+const BLEND = 0.8;          // how eagerly the blobs merge
+const PAD = 0.4;            // blending never bulges a blob by more than this
+
+fn dot(a: Vec3, b: Vec3) -> float { return a.x * b.x + a.y * b.y + a.z * b.z; }
+fn length(v: Vec3) -> float { return sqrt(dot(v, v)); }
+fn normalize(v: Vec3) -> Vec3 { return v / length(v); }
+fn cross(a: Vec3, b: Vec3) -> Vec3 { return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+fn reflect(d: Vec3, n: Vec3) -> Vec3 { return d - n * (2.0 * dot(d, n)); }
+fn lerp(a: Vec3, b: Vec3, t: float) -> Vec3 { return a + (b - a) * t; }
+fn pow4(x: float) -> float { return x * x * (x * x); }
+fn pow64(x: float) -> float { return pow4(pow4(pow4(x))); }
+
+// Smooth minimum: like min(), but rounds off the crease where two shapes meet.
+fn smin(a: float, b: float) -> float {
+  let h = max(BLEND - abs(a - b), 0.0) / BLEND;
+  return min(a, b) - h * h * BLEND * 0.25;
+}
+
+const R1 = 1.0;
+const R2 = 0.66;
+const R3 = 0.5;
+let blob1 = Vec3(0, 0, 0);
+let blob2 = Vec3(0, 0, 0);
+let blob3 = Vec3(0, 0, 0);
+let sun = normalize(Vec3(0.55, 0.62, -0.4));
+
+fn blobs(p: Vec3) -> float {
+  return smin(smin(length(p - blob1) - R1, length(p - blob2) - R2), length(p - blob3) - R3);
+}
+
+// Central differences on a tetrahedron: four samples instead of six.
+fn normal_at(p: Vec3) -> Vec3 {
+  const e = 0.0015;
+  let a = blobs(p + Vec3(e, -e, -e));
+  let b = blobs(p + Vec3(-e, -e, e));
+  let c = blobs(p + Vec3(-e, e, -e));
+  let d = blobs(p + Vec3(e, e, e));
+  return normalize(Vec3(a - b - c + d, d + c - a - b, b + d - a - c));
+}
+
+// The stretch of a ray that lies inside a sphere (empty if it misses).
+fn inside(ro: Vec3, rd: Vec3, centre: Vec3, radius: float) -> Span {
+  let oc = ro - centre;
+  let b = dot(oc, rd);
+  let disc = b * b - dot(oc, oc) + radius * radius;
+  if disc < 0.0 { return Span(FAR, -FAR); }
+  let root = sqrt(disc);
+  return Span(-b - root, -b + root);
+}
+
+// Marching is only worthwhile where the ray passes close to a blob.
+fn bounds(ro: Vec3, rd: Vec3) -> Span {
+  let a = inside(ro, rd, blob1, R1 + PAD);
+  let b = inside(ro, rd, blob2, R2 + PAD);
+  let c = inside(ro, rd, blob3, R3 + PAD);
+  return Span(max(min(a.near, min(b.near, c.near)), 0.0), max(a.far, max(b.far, c.far)));
+}
+
+fn march(ro: Vec3, rd: Vec3, limit: float) -> float {
+  let span = bounds(ro, rd);
+  let t = span.near;
+  let end = min(span.far, limit);
+  for i in 0..56 {
+    if t > end { break; }
+    let d = blobs(ro + rd * t);
+    if d < 0.002 { return t; }
+    t += d;
+  }
+  return FAR;
+}
+
+fn trace(ro: Vec3, rd: Vec3) -> Hit {
+  let floor_t = rd.y < -0.0001 ? (FLOOR - ro.y) / rd.y : FAR;
+  let t = march(ro, rd, floor_t);
+  if t < FAR { return Hit(t, 1); }
+  return floor_t < FAR ? Hit(floor_t, 2) : Hit(FAR, 0);
+}
+
+// Marching towards the sun, the closest near-miss sets how deep the penumbra is.
+fn soft_shadow(p: Vec3) -> float {
+  let span = bounds(p, sun);
+  let light = 1.0;
+  let t = max(span.near, 0.05);
+  for i in 0..32 {
+    if t > span.far { break; }
+    let d = blobs(p + sun * t);
+    if d < 0.002 { return 0.0; }
+    light = min(light, 7.0 * d / t);
+    t += clamp(d, 0.03, 0.5);
+  }
+  return light * light * (3.0 - 2.0 * light);
+}
+
+fn sky(rd: Vec3) -> Vec3 {
+  let horizon = Vec3(0.62, 0.74, 0.9);
+  let zenith = Vec3(0.07, 0.2, 0.52);
+  let glow = pow64(max(dot(rd, sun), 0.0));
+  return lerp(horizon, zenith, sqrt(max(rd.y, 0.0))) + Vec3(1.0, 0.8, 0.55) * glow;
+}
+
+// A cosine palette: smoothly cycling colour from a single number.
+fn palette(t: float) -> Vec3 {
+  return Vec3(0.5 + 0.5 * cos(6.2832 * t), 0.5 + 0.5 * cos(6.2832 * (t + 0.33)), 0.5 + 0.5 * cos(6.2832 * (t + 0.67)));
+}
+
+fn shade_blob(p: Vec3, rd: Vec3, time: float) -> Vec3 {
+  let n = normal_at(p);
+  let diffuse = max(dot(n, sun), 0.0);
+  let bounce = 0.5 + 0.5 * n.y;
+  let mirrored = reflect(rd, n);
+  let fresnel = pow4(1.0 - max(-dot(n, rd), 0.0));
+  let base = palette(0.07 * time + 0.16 * p.y + 0.1 * p.x + 0.55);
+  let lit = base * (0.2 * bounce + 0.9 * diffuse);
+  return lerp(lit, sky(mirrored), 0.06 + 0.65 * fresnel) + Vec3(1, 1, 1) * pow64(max(dot(mirrored, sun), 0.0));
+}
+
+fn shade_floor(p: Vec3, rd: Vec3, time: float) -> Vec3 {
+  let check = (int(floor(p.x * 0.8)) + int(floor(p.z * 0.8))) & 1;
+  let albedo = check == 0 ? Vec3(0.8, 0.79, 0.76) : Vec3(0.07, 0.08, 0.11);
+  let color = albedo * (0.25 + 0.75 * soft_shadow(p));
+
+  // The floor is glossy: bounce the ray and see whether it meets the blobs.
+  let up = Vec3(0, 1, 0);
+  let bounced = reflect(rd, up);
+  let origin = p + up * 0.01;
+  let t = march(origin, bounced, FAR);
+  let mirrored = t < FAR ? shade_blob(origin + bounced * t, bounced, time) : sky(bounced);
+  let grazing = 1.0 + rd.y;
+  return lerp(color, mirrored, 0.1 + 0.55 * pow4(grazing) * grazing);
+}
+
+fn render(ro: Vec3, rd: Vec3, time: float) -> Vec3 {
+  let hit = trace(ro, rd);
+  if hit.id == 0 { return sky(rd); }
+  let p = ro + rd * hit.t;
+  let color = hit.id == 1 ? shade_blob(p, rd, time) : shade_floor(p, rd, time);
+  let haze = hit.t * hit.t * 0.0011;
+  return lerp(sky(rd), color, 1.0 / (1.0 + haze * haze));
+}
+
+fn init() { screen(W, H); }
+
+fn frame(time: float) {
+  let orbit = 1.75 + 0.55 * sin(time * 0.8);
+  blob1 = Vec3(0.2 * sin(time * 0.7), 0.15 * sin(time * 1.3), 0.2 * cos(time * 0.9));
+  blob2 = Vec3(orbit * cos(time * 0.9), 0.45 * sin(time * 1.7), orbit * sin(time * 0.9));
+  blob3 = Vec3(-1.5 * cos(time * 1.3 + 1.0), 1.05 * cos(time * 1.1), 1.4 * sin(time * 1.3 + 1.0));
+
+  // An orbiting camera that keeps the origin in view.
+  let angle = time * 0.17 + 0.6;
+  let eye = Vec3(5.6 * sin(angle), 0.9 + 0.5 * sin(time * 0.31), -5.6 * cos(angle));
+  let forward = normalize(Vec3(0, -0.2, 0) - eye);
+  let right = normalize(cross(Vec3(0, 1, 0), forward));
+  let up = cross(forward, right);
+
+  for y in 0..H {
+    for x in 0..W {
+      let u = (2.0 * x - W) / H;
+      let v = (H - 2.0 * y) / H;
+      let c = render(eye, normalize(forward * 1.8 + right * u + up * v), time);
+      // Gamma-correct with a square root: cheap, and close enough to sRGB.
+      pixel(x, y, rgb(sqrt(c.x), sqrt(c.y), sqrt(c.z)));
+    }
+  }
+}

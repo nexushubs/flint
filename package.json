@@ -1,0 +1,48 @@
+{
+  "name": "flint",
+  "version": "1.0.0",
+  "description": "A language for pixel art, simulations and interactive graphics, compiled directly to WebAssembly.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "flint": "bin/flint.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "bundle": "node scripts/build.mjs",
+    "test:browser": "node scripts/browser-test.mjs",
+    "verify": "npm test && npm run bundle && npm run test:browser && node scripts/build-pages.mjs && node scripts/test-pages.mjs",
+    "pages": "npm run bundle && node scripts/build-pages.mjs",
+    "test:pages": "node scripts/test-pages.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "files": [
+    "bin",
+    "src",
+    "dist/flint.html",
+    "examples",
+    "docs",
+    "CONTRIBUTING.md",
+    "SECURITY.md"
+  ],
+  "exports": {
+    ".": "./src/compiler/index.js",
+    "./runtime": "./src/host/runtime.js",
+    "./png": "./src/host/png.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "author": "Nexushubs Software (https://nexushubs.com)",
+  "homepage": "https://nexushubs.github.io/flint/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nexushubs/flint.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nexushubs/flint/issues"
+  }
+}

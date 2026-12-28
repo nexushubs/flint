@@ -1,0 +1,77 @@
+name: Verify Flint
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        node: [20, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run bundle
+      - run: git diff --exit-code -- dist/flint.html
+      - if: matrix.node == 24
+        run: npx --no-install playwright-core install --with-deps chromium firefox webkit
+      - if: matrix.node == 24
+        run: |
+          npm run test:browser
+          BROWSER_ENGINE=firefox npm run test:browser
+          BROWSER_ENGINE=webkit npm run test:browser
+      - if: matrix.node == 24
+        run: npm pack
+      - if: matrix.node == 24
+        name: Check the Pages site under /flint/
+        run: |
+          node scripts/build-pages.mjs
+          npm run test:pages
+      - if: matrix.node == 24 && github.repository == 'nexushubs/flint' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.PAGES_ENABLED == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - if: matrix.node == 24
+        uses: actions/upload-artifact@v4
+        with:
+          name: flint-release
+          path: |
+            dist/flint.html
+            flint-*.tgz
+            LICENSE
+          if-no-files-found: error
+
+  deploy:
+    needs: check
+    if: github.repository == 'nexushubs/flint' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - name: Check that master still points to this commit
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Publish the verified site
+        id: publish
+        if: steps.current.outputs.publish == 'true'
+        uses: actions/deploy-pages@v4

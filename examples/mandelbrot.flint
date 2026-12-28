@@ -1,0 +1,73 @@
+// An endless dive into the Mandelbrot set.
+//
+// Each pixel is a complex number c. Iterate z = z*z + c from zero and count
+// the steps until z escapes; a fractional step count gives band-free colour.
+//
+// The dive targets a Misiurewicz point, where the set repeats itself forever
+// at ever smaller scales, down to a trillionth of where it started. That is
+// as far as 64-bit floats can see.
+
+const W = 320;
+const H = 200;
+const TARGET_X = 0.3663629834227643;
+const TARGET_Y = 0.5915337732614452;
+const SHADES = 2048;
+
+// Colour stops, repeated around a loop: navy, blue, white, amber, black.
+let stops = [0.0, 0.16, 0.42, 0.6425, 0.8575, 1.0];
+let reds = [0.0, 0.125, 0.93, 1.0, 0.0, 0.0];
+let greens = [0.03, 0.42, 1.0, 0.67, 0.01, 0.03];
+let blues = [0.39, 0.8, 1.0, 0.0, 0.0, 0.39];
+let palette = [0; SHADES];
+
+fn init() {
+  screen(W, H);
+  let stop = 0;
+  for i in 0..SHADES {
+    let t = float(i) / SHADES;
+    while t > stops[stop + 1] { stop += 1; }
+    let k = smoothstep(stops[stop], stops[stop + 1], t);
+    palette[i] = rgb(mix(reds[stop], reds[stop + 1], k), mix(greens[stop], greens[stop + 1], k), mix(blues[stop], blues[stop + 1], k));
+  }
+}
+
+// Steps until escape, with a fractional part; -1 for points inside the set.
+fn escape_time(cx: float, cy: float, limit: int) -> float {
+  // The main cardioid and the largest bulb are in the set by a closed formula.
+  let q = (cx - 0.25) * (cx - 0.25) + cy * cy;
+  if q * (q + cx - 0.25) < 0.25 * cy * cy || (cx + 1.0) * (cx + 1.0) + cy * cy < 0.0625 { return -1.0; }
+
+  let x = 0.0;
+  let y = 0.0;
+  let x2 = 0.0;
+  let y2 = 0.0;
+  for i in 0..limit {
+    y = 2.0 * x * y + cy;
+    x = x2 - y2 + cx;
+    x2 = x * x;
+    y2 = y * y;
+    if x2 + y2 > 65536.0 {
+      return i + 1.0 - log(0.5 * log(x2 + y2)) * 1.4426950408889634;
+    }
+  }
+  return -1.0;
+}
+
+fn frame(time: float) {
+  // Ease in and out between the whole set and the bottom of the dive.
+  let depth = 0.5 - 0.5 * cos(time * 0.11);
+  let scale = 3.4 * exp(-27.0 * depth);
+  let limit = 150 + int(500.0 * depth);
+  let step = scale / H;
+  let left = mix(-0.6, TARGET_X, smoothstep(0.0, 0.08, depth)) - step * W * 0.5;
+  let top = mix(0.0, TARGET_Y, smoothstep(0.0, 0.08, depth)) + step * H * 0.5;
+
+  for py in 0..H {
+    let cy = top - step * py;
+    for px in 0..W {
+      let n = escape_time(left + step * px, cy, limit);
+      let shade = n < 0.0 ? 0xFF000000 : palette[int(n * 16.0) & (SHADES - 1)];
+      pixel(px, py, shade);
+    }
+  }
+}

@@ -1,0 +1,4049 @@
+<!DOCTYPE html>
+<!--
+MIT License
+
+Copyright (c) 2026 Nexushubs Software (https://nexushubs.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Write Flint, a typed language for interactive graphics and simulations. Compile to WebAssembly, run locally and save the pixels as PNG.">
+<title>Flint • WebAssembly graphics playground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e8a33d' d='M16 2 30 16 16 30 2 16z'/%3E%3Cpath fill='%23fff' opacity='.85' d='M16 9 23 16 16 23 9 16z'/%3E%3C/svg%3E">
+<style>/* flint playground — a narrow palette, no gradients, everything crisp. */
+
+:root {
+  --bg: #0b0e14;
+  --panel: #11151f;
+  --panel-2: #171c29;
+  --edge: #262c3c;
+  --text: #d7dce8;
+  --dim: #a1abc1;
+  --accent: #e8a33d;
+  --accent-dim: #d8a45a;
+  --red: #ff847a;
+  --green: #6ac46a;
+  --mono: 'SF Mono', ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+  --line-height: 19px;
+  --font-size: 13px;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --------------------------------------------------------------- top bar */
+
+#topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 14px;
+  height: 46px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
+  flex: none;
+}
+#brand { display: flex; align-items: baseline; gap: 9px; }
+#brand svg { transform: translateY(3px); }
+#brand-name { color: inherit; text-decoration: none; font-weight: 700; font-size: 15px; letter-spacing: 0.4px; }
+#brand-name:is(:hover, :focus-visible) { color: var(--accent); }
+#brand-tag { color: var(--dim); font-size: 12px; }
+#actions { display: flex; align-items: center; gap: 8px; }
+#actions select, #actions button, #actions a {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: none;
+}
+#actions select:hover, #actions button:hover, #actions a:hover { border-color: var(--accent-dim); }
+#actions button.paused { color: var(--accent); border-color: var(--accent-dim); }
+
+/* ------------------------------------------------------------ workspace */
+
+#workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(380px, 52%) 1fr;
+  min-height: 0;
+}
+#editor-pane { display: flex; min-width: 0; min-height: 0; border-right: 1px solid var(--edge); }
+#output-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* --------------------------------------------------------------- editor */
+
+#editor { display: flex; flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
+#gutter {
+  flex: none;
+  width: 44px;
+  padding: 8px 8px 8px 0;
+  overflow: hidden;
+  text-align: right;
+  color: #77839d;
+  font: var(--font-size)/var(--line-height) var(--mono);
+  user-select: none;
+  background: var(--bg);
+  border-right: 1px solid var(--edge);
+}
+#gutter .err { color: var(--red); font-weight: 700; }
+#code-stack { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+#code-stack pre, #input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 8px 12px;
+  font: var(--font-size)/var(--line-height) var(--mono);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+#highlight-layer { pointer-events: none; overflow: hidden; z-index: 0; }
+#input {
+  z-index: 1;
+  color: transparent;
+  caret-color: #fff;
+  background: transparent;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: auto;
+}
+#input::selection { background: rgba(70, 110, 200, 0.35); }
+#errline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--line-height);
+  background: rgba(229, 83, 75, 0.09);
+  border-left: 2px solid var(--red);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* token colours */
+.tk-kw { color: #f2808f; }
+.tk-num { color: #7fd4a8; }
+.tk-str { color: #e8c07d; }
+.tk-comment { color: #939db3; font-style: italic; }
+.tk-op { color: #9aa5bd; }
+.tk-ident { color: var(--text); }
+.tk-builtin { color: #8fc7ff; }
+.tk-type { color: #54c5b4; }
+.tk-error { color: var(--red); }
+.squiggle { color: var(--text); text-decoration: underline wavy var(--red); text-decoration-skip-ink: none; }
+
+/* ---------------------------------------------------------------- output */
+
+#canvas-wrap {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 64px;
+  padding: 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--edge);
+  position: relative;
+}
+#screen {
+  touch-action: none;
+  image-rendering: pixelated;
+  --preview-height: 52vh;
+  width: min(100%, calc(var(--preview-height) * var(--ratio, 1)));
+  height: auto;
+  max-width: 100%;
+  max-height: 52vh;
+  background: #000;
+  border: 1px solid var(--edge);
+  cursor: crosshair;
+}
+#canvas-empty { color: var(--dim); padding: 30px 0; }
+#stats {
+  flex: none;
+  padding: 6px 14px;
+  color: var(--dim);
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--edge);
+  display: flex;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+#stats .ok { color: var(--green); }
+#stats .bad { color: var(--red); }
+#stats .accent { color: var(--accent); }
+
+#tabs { flex: none; display: flex; gap: 2px; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--edge); }
+.tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 12px;
+  padding: 7px 12px 6px;
+  cursor: pointer;
+}
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.tab:hover { color: var(--text); }
+#problem-count { color: var(--red); font-weight: 700; margin-left: 5px; }
+
+#panels { flex: 1; min-height: 0; }
+.panel { height: 100%; overflow: auto; }
+#console-out, #wat-out {
+  margin: 0;
+  padding: 10px 14px;
+  font: 12px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#console-out .err-line { color: var(--red); }
+#wat-out { white-space: pre; font-size: 11px; color: #9fb0c8; }
+#wat-out .wat-line { color: var(--accent-dim); }
+#problems-list { padding: 6px 0; }
+.problem {
+  display: block;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--edge);
+  cursor: pointer;
+  font: 12px/1.5 var(--mono);
+}
+.problem:hover { background: var(--panel-2); }
+.problem .loc { color: var(--accent-dim); }
+.problem .msg { color: var(--text); }
+.problem .hint { color: var(--dim); }
+.problems-empty { padding: 14px; color: var(--dim); }
+
+/* ------------------------------------------------------------- reference */
+
+#reference {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  color: var(--text);
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 10, 0.72);
+  z-index: 10;
+  overflow: auto;
+}
+#reference-card {
+  max-width: 760px;
+  margin: 40px auto;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 28px 36px;
+  position: relative;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+#reference-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  background: none;
+  border: none;
+  color: var(--dim);
+  font-size: 22px;
+  cursor: pointer;
+}
+#reference-close:hover { color: var(--text); }
+#reference h1 { margin: 0 0 12px; font-size: 20px; }
+#reference h2 { margin: 22px 0 6px; font-size: 14px; color: var(--accent); }
+#reference p { margin: 6px 0; color: var(--text); }
+#reference code {
+  background: var(--panel-2);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font: 12px var(--mono);
+  color: #e8c07d;
+}
+#reference pre {
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font: 12px/1.55 var(--mono);
+  overflow: auto;
+}
+#reference table { border-collapse: collapse; margin: 8px 0; }
+#reference td, #reference th { border: 1px solid var(--edge); padding: 4px 12px; font-size: 12.5px; }
+#reference th { color: var(--accent); text-align: left; }
+
+.problem { width: 100%; border: 0; border-bottom: 1px solid var(--edge); background: none; text-align: left; color: inherit; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+button:disabled { opacity: .55; cursor: default !important; }
+button:focus-visible, select:focus-visible, #editor:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+#stats { flex-wrap: wrap; row-gap: 2px; }
+#canvas-wrap { min-height: 0; max-height: 56vh; }
+#canvas-empty { padding: 10px 0; }
+#actions { flex-wrap: wrap; }
+#topbar { min-height: 48px; height: auto; padding-block: 8px; }
+@media (max-width: 1090px) {
+  #brand-tag { display: none; }
+}
+@media (max-width: 820px) {
+  #workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(180px, 43%) minmax(260px, 1fr); overflow: auto; }
+  #editor-pane { border-right: none; border-bottom: 1px solid var(--edge); }
+  #screen { --preview-height: 21dvh; max-height: var(--preview-height); }
+  #canvas-wrap { padding: 6px; }
+  #actions { gap: 5px; }
+  #topbar { gap: 8px; align-items: flex-start; padding-inline: 8px; }
+  #actions button, #actions select { padding: 5px 7px; }
+  #reference-card { margin: 10px; padding: 20px 14px; overflow: auto; }
+  #stats { font-size: 11px; padding: 5px 8px; }
+  #gutter { width: 32px; }
+}
+@media (max-width: 540px) {
+  #actions { justify-content: flex-start; }
+  #brand { gap: 4px; }
+  #brand svg { display: none; }
+  #brand-name { line-height: 28px; }
+}
+</style>
+</head>
+<body>
+<header id="topbar">
+  <div id="brand">
+    <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><path fill="#e8a33d" d="M16 2 30 16 16 30 2 16z"/><path fill="#fff" opacity=".85" d="M16 9 23 16 16 23 9 16z"/></svg>
+    <a id="brand-name" aria-label="Flint home" href="https://nexushubs.github.io/flint/">flint</a>
+    <span id="brand-tag">graphics and simulations in WebAssembly</span>
+  </div>
+  <div id="actions">
+    <select id="example-picker" aria-label="Load an example or your draft"></select>
+    <button id="pause-btn" title="Pause or resume the animation (Space)">pause</button>
+    <button id="restart-btn" title="Restart the program from t = 0 (R)">restart</button>
+    <button id="source-btn" title="Save the current Flint source">source ↓</button>
+    <button id="png-btn" title="Save the current frame as a PNG" disabled>png ↓</button>
+    <button id="download-btn" title="Download the compiled .wasm binary">wasm&nbsp;↓</button>
+    <button id="reference-link" aria-haspopup="dialog">reference</button>
+  </div>
+</header>
+<main id="workspace">
+  <section id="editor-pane">
+    <div id="editor">
+      <div id="gutter" aria-hidden="true"></div>
+      <div id="code-stack">
+        <pre id="highlight-layer" aria-hidden="true"></pre>
+        <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Flint source code"></textarea>
+        <div id="errline" hidden></div>
+      </div>
+    </div>
+  </section>
+  <section id="output-pane">
+    <div id="canvas-wrap">
+      <canvas id="screen" hidden aria-label="Program output"></canvas>
+      <div id="canvas-empty" hidden>this program has no canvas — see the console below</div>
+    </div>
+    <div id="stats"></div>
+    <div id="health" role="status" class="visually-hidden"></div>
+    <nav id="tabs" aria-label="Program details">
+      <button class="tab" data-tab="console">console</button>
+      <button class="tab" data-tab="problems">problems<span id="problem-count"></span></button>
+      <button class="tab" data-tab="wat">wat</button>
+    </nav>
+    <div id="panels">
+      <div id="panel-console" class="panel"><pre id="console-out"></pre></div>
+      <div id="panel-problems" class="panel" hidden><div id="problems-list"></div></div>
+      <div id="panel-wat" class="panel" hidden><pre id="wat-out"></pre></div>
+    </div>
+  </section>
+</main>
+<dialog id="reference" aria-labelledby="reference-title">
+  <div id="reference-card">
+    <button id="reference-close" title="Close (Esc)">×</button>
+    <h1 id="reference-title">Flint in five minutes</h1>
+    <div id="reference-body"></div>
+  </div>
+</dialog>
+<script>(function () {
+var __modules = {};
+var __cache = {};
+__modules['virtual:worker'] = function (module, exports) { exports.default = "(function () {\nvar __modules = {};\nvar __cache = {};\nfunction require(id) {\n  if (__cache[id]) return __cache[id].exports;\n  var module = { exports: {} };\n  __cache[id] = module;\n  __modules[id](module, module.exports, require);\n  return module.exports;\n}\n__modules[\"playground/worker.js\"] = function (module, exports, require) {\n// A fresh worker owns one program. Keep its debug map for every frame.\nconst { load: load, describeError: describeError } = require(\"src/host/runtime.js\");\n\nlet program;\nlet debug;\nlet prints = [];\nlet printSize = 0;\n\nfunction record(line) {\n  if (printSize >= 65536 || prints.length >= 600) return;\n  const text = line.slice(0, 65536 - printSize);\n  printSize += text.length;\n  prints.push(text);\n  if (printSize >= 65536 || prints.length === 600) prints.push('Output limit reached for this frame.');\n}\n\nfunction send(message, draw = false) {\n  const transfers = [];\n  if (draw) {\n    const { width, height } = program;\n    Object.assign(message, { width, height });\n    if (width && height) {\n      if (width > 16384 || height > 16384 || width * height > 16777216) {\n        throw new Error('Playground limit is 16 megapixels and 16384 pixels per side');\n      }\n      message.pixels = program.pixels().slice();\n      transfers.push(message.pixels.buffer);\n    }\n  }\n  self.postMessage({ ...message, prints }, transfers);\n  prints = [];\n  printSize = 0;\n}\n\nself.onmessage = ({ data }) => {\n  try {\n    if (data.type === 'load') {\n      debug = data.debug;\n      program = load(data.bytes, { onPrint: record });\n      program.start();\n      send({ type: 'ready', hasFrame: program.hasFrame }, true);\n    } else if (data.type === 'frame' && program?.hasFrame) {\n      program.setMouse(data.mx, data.my, data.down);\n      const start = performance.now();\n      program.frame(data.t);\n      send({ type: 'frame', ms: performance.now() - start }, true);\n    }\n  } catch (err) {\n    send({ type: 'error', ...describeError(err, debug) });\n  }\n};\n\n};\n__modules[\"src/host/runtime.js\"] = function (module, exports, require) {\n// The host side of a compiled Flint module: the imports it needs, and helpers to drive it.\n// Shared by the CLI, the tests and the playground's worker.\n\nclass FlintRuntimeError extends Error {\n  constructor(message, line = 0) {\n    super(message);\n    this.name = 'FlintRuntimeError';\n    this.line = line;\n  }\n}\n\nconst MATH_IMPORTS = ['sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log', 'atan2', 'pow'];\n\nfunction formatFloat(value) {\n  return Number.isInteger(value) && Math.abs(value) < 1e21 ? value.toFixed(1) : String(value);\n}\n\n/**\n * Instantiates compiled bytes and returns a small façade over the module's exports.\n * `onPrint` receives each line produced by `print`.\n */\nfunction load(bytes, { onPrint = () => {}, clock = () => performance.now() } = {}) {\n  let memory = null;\n  let pieces = [];\n  const decoder = new TextDecoder();\n  const env = {\n    print_i32: (value) => { pieces.push(String(value)); },\n    print_f64: (value) => { pieces.push(formatFloat(value)); },\n    print_bool: (value) => { pieces.push(value ? 'true' : 'false'); },\n    print_str: (ptr, len) => { pieces.push(decoder.decode(new Uint8Array(memory.buffer, ptr, len))); },\n    print_end: () => {\n      onPrint(pieces.join(''));\n      pieces = [];\n    },\n    oob: (index, len, line) => {\n      throw new FlintRuntimeError(`index ${index} is out of bounds for an array of length ${len}`, line);\n    },\n    bad_alloc: (count) => {\n      throw new FlintRuntimeError(`cannot allocate an array of length ${count}`);\n    },\n    bad_screen: (width, height) => {\n      throw new FlintRuntimeError(`cannot allocate a ${width} × ${height} screen, expected positive dimensions within 1 GiB`);\n    },\n    clock,\n  };\n  for (const name of MATH_IMPORTS) env[name] = Math[name];\n\n  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env });\n  const { exports } = instance;\n  memory = exports.memory;\n  const read = (global) => (global ? global.value : 0);\n  const invoke = (fn, ...args) => {\n    try {\n      return fn(...args);\n    } catch (err) {\n      if (err instanceof WebAssembly.RuntimeError && /divi|remainder|integer overflow|unrepresentable/i.test(err.message)) {\n        err.flintLine = read(exports.__arith_line);\n      }\n      throw err;\n    }\n  };\n\n  return {\n    exports,\n    hasFrame: typeof exports.frame === 'function',\n    get width() { return read(exports.__w); },\n    get height() { return read(exports.__h); },\n    /** Runs top-level code, then `init()` if the program defines it. */\n    start() {\n      if (exports.__start) invoke(exports.__start);\n      if (exports.init) invoke(exports.init);\n    },\n    setMouse(x, y, down) {\n      if (exports.__mx) exports.__mx.value = x;\n      if (exports.__my) exports.__my.value = y;\n      if (exports.__mb) exports.__mb.value = down ? 1 : 0;\n    },\n    frame(seconds) {\n      if (!exports.frame) return;\n      invoke(exports.frame, seconds);\n    },\n    /** A live RGBA view of the framebuffer. It is invalidated whenever the program grows its memory. */\n    pixels() {\n      return new Uint8ClampedArray(memory.buffer, read(exports.__fb), this.width * this.height * 4);\n    },\n  };\n}\n\nfunction locate(debug, funcIndex, offset) {\n  const fn = debug.funcs.find((candidate) => candidate.index === funcIndex);\n  if (!fn) return { fn: null, line: 0 };\n  const marks = debug.lines.filter((mark) => mark.offset >= fn.start && mark.offset < fn.end);\n  // An offset before the first statement (e.g. the stack check on entry) belongs to that statement.\n  let line = marks.length > 0 ? marks[0].line : 0;\n  for (const mark of marks) if (mark.offset <= offset) line = mark.line;\n  return { fn: fn.name, line };\n}\n\nconst TRAPS = [\n  [/overflow|unrepresentable/i, 'integer overflow'],\n  [/divi|remainder/i, 'integer division by zero'],\n  [/unreachable/i, 'reached unreachable code'],\n  [/out of bounds|bounds memory/i, 'memory access out of bounds'],\n];\n\n/**\n * Turns anything thrown while running a module into `{ message, line, fn }`. Engine traps carry\n * the faulting byte offset in their stack trace; the compiler's debug table maps it back to a line.\n */\nfunction describeError(err, debug = null) {\n  let message = String(err && err.message !== undefined ? err.message : err);\n  let line = err instanceof FlintRuntimeError ? err.line : err?.flintLine ?? 0;\n  let fn = null;\n  if (err instanceof WebAssembly.RuntimeError) {\n    const known = TRAPS.find(([pattern]) => pattern.test(message));\n    if (known) [, message] = known;\n  } else if (/call stack|recursion/i.test(message)) {\n    message = 'stack overflow (unbounded recursion?)';\n  }\n  // Walk outwards from the innermost wasm frame to the first one that maps to user code.\n  const frames = ((err && err.stack) || '').matchAll(/wasm-function\\[(\\d+)\\](?::0x([0-9a-f]+))?/gi);\n  for (const frame of debug ? frames : []) {\n    if (!frame[2]) {\n      const sourceFn = debug.funcs.find((candidate) => candidate.index === Number(frame[1]));\n      if (sourceFn && debug.lines.some((mark) => mark.offset >= sourceFn.start && mark.offset < sourceFn.end)) {\n        fn = sourceFn.name;\n        break;\n      }\n      continue;\n    }\n    const found = locate(debug, Number(frame[1]), parseInt(frame[2], 16));\n    if (found.line) {\n      fn = found.fn;\n      if (!line) line = found.line;\n      break;\n    }\n  }\n  return { message, line, fn: fn === '__start' ? null : fn };\n}\n\nObject.assign(exports, { formatFloat, load, describeError, FlintRuntimeError });\n};\nrequire(\"playground/worker.js\");\n})();"; };
+__modules['virtual:examples'] = function (module, exports) { exports.default = [
+  { name: "raymarched blobs", file: "raymarch.flint", source: "// Raymarching a signed-distance field: three blobs that melt into each other\n// above a polished checkerboard, with soft shadows, reflections and fog.\n//\n// `Vec3` is an ordinary struct. Because all of its fields are floats, the\n// arithmetic operators apply to it component-wise, and because structs are\n// plain values it compiles down to three WebAssembly locals: no allocation.\n\nstruct Vec3 { x: float, y: float, z: float }\nstruct Span { near: float, far: float }\nstruct Hit { t: float, id: int }\n\nconst W = 320;\nconst H = 200;\nconst FAR = 60.0;\nconst FLOOR = -1.25;\nconst BLEND = 0.8;          // how eagerly the blobs merge\nconst PAD = 0.4;            // blending never bulges a blob by more than this\n\nfn dot(a: Vec3, b: Vec3) -> float { return a.x * b.x + a.y * b.y + a.z * b.z; }\nfn length(v: Vec3) -> float { return sqrt(dot(v, v)); }\nfn normalize(v: Vec3) -> Vec3 { return v / length(v); }\nfn cross(a: Vec3, b: Vec3) -> Vec3 { return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }\nfn reflect(d: Vec3, n: Vec3) -> Vec3 { return d - n * (2.0 * dot(d, n)); }\nfn lerp(a: Vec3, b: Vec3, t: float) -> Vec3 { return a + (b - a) * t; }\nfn pow4(x: float) -> float { return x * x * (x * x); }\nfn pow64(x: float) -> float { return pow4(pow4(pow4(x))); }\n\n// Smooth minimum: like min(), but rounds off the crease where two shapes meet.\nfn smin(a: float, b: float) -> float {\n  let h = max(BLEND - abs(a - b), 0.0) / BLEND;\n  return min(a, b) - h * h * BLEND * 0.25;\n}\n\nconst R1 = 1.0;\nconst R2 = 0.66;\nconst R3 = 0.5;\nlet blob1 = Vec3(0, 0, 0);\nlet blob2 = Vec3(0, 0, 0);\nlet blob3 = Vec3(0, 0, 0);\nlet sun = normalize(Vec3(0.55, 0.62, -0.4));\n\nfn blobs(p: Vec3) -> float {\n  return smin(smin(length(p - blob1) - R1, length(p - blob2) - R2), length(p - blob3) - R3);\n}\n\n// Central differences on a tetrahedron: four samples instead of six.\nfn normal_at(p: Vec3) -> Vec3 {\n  const e = 0.0015;\n  let a = blobs(p + Vec3(e, -e, -e));\n  let b = blobs(p + Vec3(-e, -e, e));\n  let c = blobs(p + Vec3(-e, e, -e));\n  let d = blobs(p + Vec3(e, e, e));\n  return normalize(Vec3(a - b - c + d, d + c - a - b, b + d - a - c));\n}\n\n// The stretch of a ray that lies inside a sphere (empty if it misses).\nfn inside(ro: Vec3, rd: Vec3, centre: Vec3, radius: float) -> Span {\n  let oc = ro - centre;\n  let b = dot(oc, rd);\n  let disc = b * b - dot(oc, oc) + radius * radius;\n  if disc < 0.0 { return Span(FAR, -FAR); }\n  let root = sqrt(disc);\n  return Span(-b - root, -b + root);\n}\n\n// Marching is only worthwhile where the ray passes close to a blob.\nfn bounds(ro: Vec3, rd: Vec3) -> Span {\n  let a = inside(ro, rd, blob1, R1 + PAD);\n  let b = inside(ro, rd, blob2, R2 + PAD);\n  let c = inside(ro, rd, blob3, R3 + PAD);\n  return Span(max(min(a.near, min(b.near, c.near)), 0.0), max(a.far, max(b.far, c.far)));\n}\n\nfn march(ro: Vec3, rd: Vec3, limit: float) -> float {\n  let span = bounds(ro, rd);\n  let t = span.near;\n  let end = min(span.far, limit);\n  for i in 0..56 {\n    if t > end { break; }\n    let d = blobs(ro + rd * t);\n    if d < 0.002 { return t; }\n    t += d;\n  }\n  return FAR;\n}\n\nfn trace(ro: Vec3, rd: Vec3) -> Hit {\n  let floor_t = rd.y < -0.0001 ? (FLOOR - ro.y) / rd.y : FAR;\n  let t = march(ro, rd, floor_t);\n  if t < FAR { return Hit(t, 1); }\n  return floor_t < FAR ? Hit(floor_t, 2) : Hit(FAR, 0);\n}\n\n// Marching towards the sun, the closest near-miss sets how deep the penumbra is.\nfn soft_shadow(p: Vec3) -> float {\n  let span = bounds(p, sun);\n  let light = 1.0;\n  let t = max(span.near, 0.05);\n  for i in 0..32 {\n    if t > span.far { break; }\n    let d = blobs(p + sun * t);\n    if d < 0.002 { return 0.0; }\n    light = min(light, 7.0 * d / t);\n    t += clamp(d, 0.03, 0.5);\n  }\n  return light * light * (3.0 - 2.0 * light);\n}\n\nfn sky(rd: Vec3) -> Vec3 {\n  let horizon = Vec3(0.62, 0.74, 0.9);\n  let zenith = Vec3(0.07, 0.2, 0.52);\n  let glow = pow64(max(dot(rd, sun), 0.0));\n  return lerp(horizon, zenith, sqrt(max(rd.y, 0.0))) + Vec3(1.0, 0.8, 0.55) * glow;\n}\n\n// A cosine palette: smoothly cycling colour from a single number.\nfn palette(t: float) -> Vec3 {\n  return Vec3(0.5 + 0.5 * cos(6.2832 * t), 0.5 + 0.5 * cos(6.2832 * (t + 0.33)), 0.5 + 0.5 * cos(6.2832 * (t + 0.67)));\n}\n\nfn shade_blob(p: Vec3, rd: Vec3, time: float) -> Vec3 {\n  let n = normal_at(p);\n  let diffuse = max(dot(n, sun), 0.0);\n  let bounce = 0.5 + 0.5 * n.y;\n  let mirrored = reflect(rd, n);\n  let fresnel = pow4(1.0 - max(-dot(n, rd), 0.0));\n  let base = palette(0.07 * time + 0.16 * p.y + 0.1 * p.x + 0.55);\n  let lit = base * (0.2 * bounce + 0.9 * diffuse);\n  return lerp(lit, sky(mirrored), 0.06 + 0.65 * fresnel) + Vec3(1, 1, 1) * pow64(max(dot(mirrored, sun), 0.0));\n}\n\nfn shade_floor(p: Vec3, rd: Vec3, time: float) -> Vec3 {\n  let check = (int(floor(p.x * 0.8)) + int(floor(p.z * 0.8))) & 1;\n  let albedo = check == 0 ? Vec3(0.8, 0.79, 0.76) : Vec3(0.07, 0.08, 0.11);\n  let color = albedo * (0.25 + 0.75 * soft_shadow(p));\n\n  // The floor is glossy: bounce the ray and see whether it meets the blobs.\n  let up = Vec3(0, 1, 0);\n  let bounced = reflect(rd, up);\n  let origin = p + up * 0.01;\n  let t = march(origin, bounced, FAR);\n  let mirrored = t < FAR ? shade_blob(origin + bounced * t, bounced, time) : sky(bounced);\n  let grazing = 1.0 + rd.y;\n  return lerp(color, mirrored, 0.1 + 0.55 * pow4(grazing) * grazing);\n}\n\nfn render(ro: Vec3, rd: Vec3, time: float) -> Vec3 {\n  let hit = trace(ro, rd);\n  if hit.id == 0 { return sky(rd); }\n  let p = ro + rd * hit.t;\n  let color = hit.id == 1 ? shade_blob(p, rd, time) : shade_floor(p, rd, time);\n  let haze = hit.t * hit.t * 0.0011;\n  return lerp(sky(rd), color, 1.0 / (1.0 + haze * haze));\n}\n\nfn init() { screen(W, H); }\n\nfn frame(time: float) {\n  let orbit = 1.75 + 0.55 * sin(time * 0.8);\n  blob1 = Vec3(0.2 * sin(time * 0.7), 0.15 * sin(time * 1.3), 0.2 * cos(time * 0.9));\n  blob2 = Vec3(orbit * cos(time * 0.9), 0.45 * sin(time * 1.7), orbit * sin(time * 0.9));\n  blob3 = Vec3(-1.5 * cos(time * 1.3 + 1.0), 1.05 * cos(time * 1.1), 1.4 * sin(time * 1.3 + 1.0));\n\n  // An orbiting camera that keeps the origin in view.\n  let angle = time * 0.17 + 0.6;\n  let eye = Vec3(5.6 * sin(angle), 0.9 + 0.5 * sin(time * 0.31), -5.6 * cos(angle));\n  let forward = normalize(Vec3(0, -0.2, 0) - eye);\n  let right = normalize(cross(Vec3(0, 1, 0), forward));\n  let up = cross(forward, right);\n\n  for y in 0..H {\n    for x in 0..W {\n      let u = (2.0 * x - W) / H;\n      let v = (H - 2.0 * y) / H;\n      let c = render(eye, normalize(forward * 1.8 + right * u + up * v), time);\n      // Gamma-correct with a square root: cheap, and close enough to sRGB.\n      pixel(x, y, rgb(sqrt(c.x), sqrt(c.y), sqrt(c.z)));\n    }\n  }\n}\n" },
+  { name: "path tracer", file: "pathtracer.flint", source: "// A progressive path tracer. Every frame sends one more random light path\n// through each pixel and averages it into the picture, so the noise melts\n// away while you watch: global illumination, colour bleeding, a mirror, and\n// glass that focuses light into a caustic.\n//\n// Drag across the canvas to move the camera.\n\nstruct Vec3 { x: float, y: float, z: float }\nstruct Hit { t: float, n: Vec3, id: int }\n\nconst SIZE = 256;\nconst BOUNCES = 5;\nconst FIREFLY = 5.0;      // brightest single sample allowed; tames rare, very bright paths\nconst PI = 3.141592653589793;\nconst EPS = 0.0005;\nconst NONE = 1e30;\n\n// Surface ids.\nconst MISS = 0;\nconst WHITE = 1;\nconst RED = 2;\nconst GREEN = 3;\nconst LAMP = 4;\nconst MIRROR = 5;\nconst GLASS = 6;\n\n// The room spans [-1, 1] on x and z and [0, 2] on y.\nconst LAMP_HALF = 0.38;\nconst LAMP_Y = 1.998;\nconst LAMP_POWER = 7.5;\nconst MIRROR_AT = Vec3(-0.45, 0.42, -0.35);\nconst MIRROR_R = 0.42;\nconst GLASS_AT = Vec3(0.46, 0.36, 0.32);\nconst GLASS_R = 0.36;\nconst IOR = 1.5;\n\nfn dot(a: Vec3, b: Vec3) -> float { return a.x * b.x + a.y * b.y + a.z * b.z; }\nfn length(v: Vec3) -> float { return sqrt(dot(v, v)); }\nfn normalize(v: Vec3) -> Vec3 { return v / length(v); }\nfn cross(a: Vec3, b: Vec3) -> Vec3 { return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }\nfn reflect(d: Vec3, n: Vec3) -> Vec3 { return d - n * (2.0 * dot(d, n)); }\n\n// Distance along the ray to a sphere, or NONE.\nfn hit_sphere(ro: Vec3, rd: Vec3, centre: Vec3, radius: float) -> float {\n  let oc = ro - centre;\n  let b = dot(oc, rd);\n  let disc = b * b - dot(oc, oc) + radius * radius;\n  if disc < 0.0 { return NONE; }\n  let root = sqrt(disc);\n  if -b - root > EPS { return -b - root; }\n  return -b + root > EPS ? -b + root : NONE;\n}\n\n// Distance at which a ray leaves the slab lo..hi along one axis.\nfn exit_slab(o: float, d: float, lo: float, hi: float) -> float {\n  if d > 0.0 { return (hi - o) / d; }\n  return d < 0.0 ? (lo - o) / d : NONE;\n}\n\nfn intersect(ro: Vec3, rd: Vec3) -> Hit {\n  // The room is convex, so the wall a ray hits is simply the first one it exits through.\n  let tx = exit_slab(ro.x, rd.x, -1.0, 1.0);\n  let ty = exit_slab(ro.y, rd.y, 0.0, 2.0);\n  let tz = exit_slab(ro.z, rd.z, -1.0, 1.0);\n  let hit = Hit(NONE, Vec3(0, 0, 0), MISS);\n  if tx < ty && tx < tz {\n    hit = rd.x > 0.0 ? Hit(tx, Vec3(-1, 0, 0), GREEN) : Hit(tx, Vec3(1, 0, 0), RED);\n  } else if ty < tz {\n    if rd.y < 0.0 {\n      hit = Hit(ty, Vec3(0, 1, 0), WHITE);\n    } else {\n      let lx = ro.x + rd.x * ty;\n      let lz = ro.z + rd.z * ty;\n      hit = Hit(ty, Vec3(0, -1, 0), abs(lx) < LAMP_HALF && abs(lz) < LAMP_HALF ? LAMP : WHITE);\n    }\n  } else {\n    // The front wall only exists for light bouncing around inside; the camera looks straight through it.\n    hit = rd.z < 0.0 ? Hit(tz, Vec3(0, 0, 1), WHITE) : Hit(tz, Vec3(0, 0, -1), WHITE);\n  }\n\n  let tm = hit_sphere(ro, rd, MIRROR_AT, MIRROR_R);\n  if tm < hit.t { hit = Hit(tm, (ro + rd * tm - MIRROR_AT) / MIRROR_R, MIRROR); }\n  let tg = hit_sphere(ro, rd, GLASS_AT, GLASS_R);\n  if tg < hit.t { hit = Hit(tg, (ro + rd * tg - GLASS_AT) / GLASS_R, GLASS); }\n  return hit;\n}\n\n// Only the two spheres can stand between a surface and the lamp.\nfn in_shadow(p: Vec3, dir: Vec3, dist: float) -> bool {\n  return hit_sphere(p, dir, MIRROR_AT, MIRROR_R) < dist || hit_sphere(p, dir, GLASS_AT, GLASS_R) < dist;\n}\n\n// A random direction around n, weighted by the cosine of its angle to n.\nfn scatter(n: Vec3) -> Vec3 {\n  let z = 2.0 * rand() - 1.0;\n  let a = 2.0 * PI * rand();\n  let r = sqrt(1.0 - z * z);\n  return normalize(n + Vec3(r * cos(a), r * sin(a), z) * 0.999);\n}\n\nfn albedo(id: int) -> Vec3 {\n  if id == RED { return Vec3(0.66, 0.07, 0.06); }\n  return id == GREEN ? Vec3(0.13, 0.46, 0.1) : Vec3(0.74, 0.73, 0.7);\n}\n\n// Light arriving at p straight from a random point on the lamp.\nfn direct_light(p: Vec3, n: Vec3) -> float {\n  let q = Vec3((2.0 * rand() - 1.0) * LAMP_HALF, LAMP_Y, (2.0 * rand() - 1.0) * LAMP_HALF);\n  let to_lamp = q - p;\n  let dist = length(to_lamp);\n  let dir = to_lamp / dist;\n  let cos_surface = dot(n, dir);\n  if cos_surface <= 0.0 || dir.y <= 0.0 || in_shadow(p, dir, dist) { return 0.0; }\n  let area = 4.0 * LAMP_HALF * LAMP_HALF;\n  return LAMP_POWER * cos_surface * dir.y * area / (PI * dist * dist);\n}\n\nfn radiance(origin: Vec3, direction: Vec3) -> Vec3 {\n  let ro = origin;\n  let rd = direction;\n  let light = Vec3(0, 0, 0);\n  let throughput = Vec3(1, 1, 1);\n  // The lamp is sampled explicitly at diffuse hits; it only counts when seen directly or via a specular bounce.\n  let sharp = true;\n\n  for bounce in 0..BOUNCES {\n    let hit = intersect(ro, rd);\n    if hit.id == MISS { break; }\n    let p = ro + rd * hit.t;\n\n    if hit.id == LAMP {\n      if sharp { light += throughput * LAMP_POWER; }\n      break;\n    }\n    if hit.id == MIRROR {\n      throughput = throughput * Vec3(0.95, 0.93, 0.88);\n      ro = p + hit.n * EPS;\n      rd = reflect(rd, hit.n);\n    } else if hit.id == GLASS {\n      // Refract by Snell's law; reflect instead with the probability Schlick's approximation gives.\n      let entering = dot(rd, hit.n) < 0.0;\n      let n = entering ? hit.n : -hit.n;\n      let eta = entering ? 1.0 / IOR : IOR;\n      let cos_in = -dot(rd, n);\n      let k = 1.0 - eta * eta * (1.0 - cos_in * cos_in);\n      let r0 = (1.0 - IOR) / (1.0 + IOR);\n      let m = 1.0 - cos_in;\n      let reflectance = r0 * r0 + (1.0 - r0 * r0) * m * m * m * m * m;\n      if k < 0.0 || rand() < reflectance {\n        ro = p + n * EPS;\n        rd = reflect(rd, n);\n      } else {\n        ro = p - n * EPS;\n        rd = normalize(rd * eta + n * (eta * cos_in - sqrt(k)));\n      }\n    } else {\n      throughput = throughput * albedo(hit.id);\n      light += throughput * direct_light(p + hit.n * EPS, hit.n);\n      ro = p + hit.n * EPS;\n      rd = scatter(hit.n);\n      sharp = false;\n      continue;\n    }\n    sharp = true;\n  }\n  return light;\n}\n\nlet sum = [0.0; SIZE * SIZE * 3];\nlet passes = 0;\nlet yaw = 0.0;\nlet pitch = 0.0;\nlet last_x = 0.0;\nlet last_y = 0.0;\nlet dragging = false;\n\nfn init() { screen(SIZE, SIZE); }\n\nfn restart() {\n  for i in 0..len(sum) { sum[i] = 0.0; }\n  passes = 0;\n}\n\n// Filmic tone curve (Narkowicz's ACES fit) followed by gamma.\nfn tone(x: float) -> float {\n  return sqrt(clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0));\n}\n\nfn frame(time: float) {\n  if mouse_down() {\n    if dragging && (mouse_x() != last_x || mouse_y() != last_y) {\n      yaw = clamp(yaw - (mouse_x() - last_x) * 0.004, -0.5, 0.5);\n      pitch = clamp(pitch + (mouse_y() - last_y) * 0.004, -0.3, 0.35);\n      restart();\n    }\n    last_x = mouse_x();\n    last_y = mouse_y();\n  }\n  dragging = mouse_down();\n\n  let target = Vec3(0, 1, 0);\n  let eye = target + Vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * 3.55;\n  let forward = normalize(target - eye);\n  let right = normalize(cross(forward, Vec3(0, 1, 0)));\n  let up = cross(right, forward);\n\n  passes += 1;\n  for y in 0..SIZE {\n    for x in 0..SIZE {\n      // Jittering the ray inside its pixel anti-aliases the image for free.\n      let u = (2.0 * (x + rand()) - SIZE) / SIZE;\n      let v = (SIZE - 2.0 * (y + rand())) / SIZE;\n      let c = radiance(eye, normalize(forward * 2.55 + right * u + up * v));\n      let i = (y * SIZE + x) * 3;\n      sum[i] += min(c.x, FIREFLY);\n      sum[i + 1] += min(c.y, FIREFLY);\n      sum[i + 2] += min(c.z, FIREFLY);\n      pixel(x, y, rgb(tone(sum[i] / passes), tone(sum[i + 1] / passes), tone(sum[i + 2] / passes)));\n    }\n  }\n}\n" },
+  { name: "mandelbrot deep dive", file: "mandelbrot.flint", source: "// An endless dive into the Mandelbrot set.\n//\n// Each pixel is a complex number c. Iterate z = z*z + c from zero and count\n// the steps until z escapes; a fractional step count gives band-free colour.\n//\n// The dive targets a Misiurewicz point, where the set repeats itself forever\n// at ever smaller scales, down to a trillionth of where it started. That is\n// as far as 64-bit floats can see.\n\nconst W = 320;\nconst H = 200;\nconst TARGET_X = 0.3663629834227643;\nconst TARGET_Y = 0.5915337732614452;\nconst SHADES = 2048;\n\n// Colour stops, repeated around a loop: navy, blue, white, amber, black.\nlet stops = [0.0, 0.16, 0.42, 0.6425, 0.8575, 1.0];\nlet reds = [0.0, 0.125, 0.93, 1.0, 0.0, 0.0];\nlet greens = [0.03, 0.42, 1.0, 0.67, 0.01, 0.03];\nlet blues = [0.39, 0.8, 1.0, 0.0, 0.0, 0.39];\nlet palette = [0; SHADES];\n\nfn init() {\n  screen(W, H);\n  let stop = 0;\n  for i in 0..SHADES {\n    let t = float(i) / SHADES;\n    while t > stops[stop + 1] { stop += 1; }\n    let k = smoothstep(stops[stop], stops[stop + 1], t);\n    palette[i] = rgb(mix(reds[stop], reds[stop + 1], k), mix(greens[stop], greens[stop + 1], k), mix(blues[stop], blues[stop + 1], k));\n  }\n}\n\n// Steps until escape, with a fractional part; -1 for points inside the set.\nfn escape_time(cx: float, cy: float, limit: int) -> float {\n  // The main cardioid and the largest bulb are in the set by a closed formula.\n  let q = (cx - 0.25) * (cx - 0.25) + cy * cy;\n  if q * (q + cx - 0.25) < 0.25 * cy * cy || (cx + 1.0) * (cx + 1.0) + cy * cy < 0.0625 { return -1.0; }\n\n  let x = 0.0;\n  let y = 0.0;\n  let x2 = 0.0;\n  let y2 = 0.0;\n  for i in 0..limit {\n    y = 2.0 * x * y + cy;\n    x = x2 - y2 + cx;\n    x2 = x * x;\n    y2 = y * y;\n    if x2 + y2 > 65536.0 {\n      return i + 1.0 - log(0.5 * log(x2 + y2)) * 1.4426950408889634;\n    }\n  }\n  return -1.0;\n}\n\nfn frame(time: float) {\n  // Ease in and out between the whole set and the bottom of the dive.\n  let depth = 0.5 - 0.5 * cos(time * 0.11);\n  let scale = 3.4 * exp(-27.0 * depth);\n  let limit = 150 + int(500.0 * depth);\n  let step = scale / H;\n  let left = mix(-0.6, TARGET_X, smoothstep(0.0, 0.08, depth)) - step * W * 0.5;\n  let top = mix(0.0, TARGET_Y, smoothstep(0.0, 0.08, depth)) + step * H * 0.5;\n\n  for py in 0..H {\n    let cy = top - step * py;\n    for px in 0..W {\n      let n = escape_time(left + step * px, cy, limit);\n      let shade = n < 0.0 ? 0xFF000000 : palette[int(n * 16.0) & (SHADES - 1)];\n      pixel(px, py, shade);\n    }\n  }\n}\n" },
+  { name: "reaction–diffusion", file: "reaction.flint", source: "// Reaction-diffusion (the Gray-Scott model): two chemicals spread across a\n// grid at different speeds while one converts the other. From nothing but a\n// local rule, spots, stripes and mazes like those on corals and animal coats\n// grow, split and compete for space.\n//\n// The feed and kill rates vary across the canvas and breathe slowly over\n// time, so each region keeps reorganising into a different kind of pattern.\n// Click or drag to seed new growth.\n\nconst W = 256;\nconst H = 192;\nconst STEPS = 12;          // simulation steps per displayed frame\nconst SPREAD_A = 1.0;\nconst SPREAD_B = 0.5;\n\nlet a = [1.0; W * H];\nlet b = [0.0; W * H];\nlet a_next = [1.0; W * H];\nlet b_next = [0.0; W * H];\n\nfn seed_spot(cx: int, cy: int, radius: int) {\n  for y in max(cy - radius, 0)..min(cy + radius + 1, H) {\n    for x in max(cx - radius, 0)..min(cx + radius + 1, W) {\n      let dx = x - cx;\n      let dy = y - cy;\n      if dx * dx + dy * dy <= radius * radius { b[y * W + x] = 1.0; }\n    }\n  }\n}\n\nfn init() {\n  screen(W, H);\n  seed(11);\n  for i in 0..70 {\n    seed_spot(int(rand() * W), int(rand() * H), 2 + int(rand() * 4.0));\n  }\n}\n\n// One time step: diffuse both chemicals (a 3x3 Laplacian), then let them react.\n// The grid wraps around at the edges.\nfn simulate(time: float) {\n  for y in 0..H {\n    let row = y * W;\n    let above = (y == 0 ? H - 1 : y - 1) * W;\n    let below = (y == H - 1 ? 0 : y + 1) * W;\n    // How fast A is replenished and how fast B decays, varying over the canvas.\n    let kill_bias = float(y) / H * 0.004 + 0.0006 * sin(time * 0.25);\n    for x in 0..W {\n      let l = x == 0 ? W - 1 : x - 1;\n      let r = x == W - 1 ? 0 : x + 1;\n      let av = a[row + x];\n      let bv = b[row + x];\n      let lap_a = 0.2 * (a[row + l] + a[row + r] + a[above + x] + a[below + x]) + 0.05 * (a[above + l] + a[above + r] + a[below + l] + a[below + r]) - av;\n      let lap_b = 0.2 * (b[row + l] + b[row + r] + b[above + x] + b[below + x]) + 0.05 * (b[above + l] + b[above + r] + b[below + l] + b[below + r]) - bv;\n      let across = abs(2.0 * x / W - 1.0);\n      let feed = mix(0.028, 0.056, across);\n      let kill = mix(0.0565, 0.0625, across) + kill_bias;\n      let reaction = av * bv * bv;\n      // Clamping keeps the explicit time step stable where a seed is dropped in.\n      a_next[row + x] = clamp(av + SPREAD_A * lap_a - reaction + feed * (1.0 - av), 0.0, 1.0);\n      b_next[row + x] = clamp(bv + SPREAD_B * lap_b + reaction - (kill + feed) * bv, 0.0, 1.0);\n    }\n  }\n  // Arrays are references, so swapping the buffers is free.\n  let ta = a;\n  a = a_next;\n  a_next = ta;\n  let tb = b;\n  b = b_next;\n  b_next = tb;\n}\n\nfn frame(time: float) {\n  if mouse_down() { seed_spot(int(mouse_x()), int(mouse_y()), 4); }\n  for step in 0..STEPS { simulate(time); }\n\n  // Shade the concentration of B as if it were a height field lit from the top left.\n  for y in 0..H {\n    let row = y * W;\n    let above = max(y - 1, 0) * W;\n    let below = min(y + 1, H - 1) * W;\n    for x in 0..W {\n      let v = clamp(b[row + x] * 2.6, 0.0, 1.0);\n      let slope = b[row + max(x - 1, 0)] - b[row + min(x + 1, W - 1)] + b[above + x] - b[below + x];\n      let light = clamp(0.5 + slope * 3.2, 0.0, 1.0);\n      let glint = 0.5 * light * light * light * light * v;\n      let red = mix(0.02, 0.98, v * v) * (0.55 + 0.6 * light) + glint;\n      let green = mix(0.05, 0.62, v) * (0.55 + 0.6 * light) + glint;\n      let blue = mix(0.13, 0.25, v) * (0.75 + 0.4 * light) + glint;\n      pixel(x, y, rgb(red, green, blue));\n    }\n  }\n}\n" },
+  { name: "falling sand", file: "sand.flint", source: "// A falling-sand toy. Four materials obey tiny local rules: sand sinks and\n// piles, water flows and floods, stone is forever, fire climbs, flickers and\n// dies on contact with water.\n//\n// Click or drag to paint. The strip along the bottom of the canvas is the\n// palette — click there to choose a material, click anywhere else to paint it.\n\nconst W = 240;\nconst H = 180;\nconst PALETTE = 14; // height of the palette strip at the bottom\n\nconst EMPTY = 0;\nconst SAND = 1;\nconst WATER = 2;\nconst STONE = 3;\nconst FIRE = 4;\n\nconst BRIGHT = 8; // per-cell brightness variation, in the upper bits\n\nfn cell(mat: int, shade: int) -> int { return mat | shade << BRIGHT; }\nfn material(c: int) -> int { return c & 255; }\nfn shade_of(c: int) -> int { return c >>> BRIGHT; }\n\nlet cells = [0; W * H];\nlet brush = SAND;\n\nfn init() {\n  screen(W, H);\n  seed(1234);\n  // A terrain silhouette to start from.\n  for x in 0..W {\n    let h = 30 + int(14.0 * sin(x * 0.05) + 8.0 * sin(x * 0.13 + 2.0));\n    for y in H - PALETTE - h..H - PALETTE {\n      cells[y * W + x] = cell(STONE, int(rand() * 16.0));\n    }\n  }\n}\n\nfn at(x: int, y: int) -> int { return cells[y * W + x]; }\n\nfn swap(ax: int, ay: int, bx: int, by: int) {\n  let tmp = at(ax, ay);\n  cells[ay * W + ax] = at(bx, by);\n  cells[by * W + bx] = tmp;\n}\n\nfn fall(x: int, y: int, vx: int, vy: int, dx: int, dy: int, into_water: bool) -> bool {\n  let tx = vx + dx;\n  let ty = vy + dy;\n  if tx < 1 || tx >= W - 1 || ty < 1 || ty >= H - PALETTE - 1 { return false; }\n  let below = material(at(tx, ty));\n  if below == EMPTY || (into_water && below == WATER) {\n    swap(x, y, tx, ty);\n    return true;\n  }\n  return false;\n}\n\nfn update_cell(x: int, y: int, vx: int, vy: int, time: float) {\n  let m = material(at(x, y));\n  if m == EMPTY || m == STONE { return; }\n  let dir = rand() < 0.5 ? 1 : -1;\n\n  if m == SAND {\n    if fall(x, y, vx, vy, 0, 1, true) { return; }\n    if fall(x, y, vx, vy, dir, 1, true) { return; }\n    fall(x, y, vx, vy, -dir, 1, true);\n  } else if m == WATER {\n    if fall(x, y, vx, vy, 0, 1, false) { return; }\n    if fall(x, y, vx, vy, dir, 1, false) { return; }\n    if fall(x, y, vx, vy, -dir, 1, false) { return; }\n    // Spread sideways when supported.\n    if fall(x, y, vx, vy, dir, 0, false) { return; }\n    fall(x, y, vx, vy, -dir, 0, false);\n  } else if m == FIRE {\n    if material(at(x, y + 1)) == WATER || material(at(x, y - 1)) == WATER || material(at(x + 1, y)) == WATER || material(at(x - 1, y)) == WATER {\n      cells[y * W + x] = EMPTY; // extinguished\n      return;\n    }\n    if rand() < 0.04 { cells[y * W + x] = EMPTY; return; }\n    let drift = int(rand() * 3.0) - 1;\n    let nx = x + drift;\n    if y > 1 && nx >= 1 && nx < W - 1 && material(at(nx, y - 1)) == EMPTY {\n      swap(x, y, x + drift, y - 1);\n      // Flicker the brightness as it rises.\n      cells[(y - 1) * W + x + drift] = cell(FIRE, int(rand() * 24.0));\n    }\n  }\n}\n\nfn frame(time: float) {\n  // The palette strip is reserved; only the area above it is simulated.\n  if mouse_down() && mouse_y() < H - PALETTE - 1.0 {\n    let cx = int(mouse_x());\n    let cy = int(mouse_y());\n    for dy in -2..3 {\n      for dx in -2..3 {\n        if dx * dx + dy * dy > 7 { continue; }\n        let px = cx + dx;\n        let py = cy + dy;\n        if px < 1 || px >= W - 1 || py < 1 || py >= H - PALETTE - 1 { continue; }\n        let shade = int(rand() * 16.0);\n        cells[py * W + px] = brush == EMPTY ? EMPTY : cell(brush, brush == FIRE ? int(rand() * 24.0) : shade);\n      }\n    }\n  }\n\n  // Sweep bottom-to-top so falling particles move once per frame;\n  // alternate the horizontal direction so piles don't lean.\n  for y_rev in 0..H - PALETTE - 1 {\n    let y = H - PALETTE - 2 - y_rev;\n    if y_rev % 2 == 0 {\n      for x in 1..W - 1 { update_cell(x, y, x, y, time); }\n    } else {\n      for x in 1..W - 1 { update_cell(W - 1 - x, y, W - 1 - x, y, time); }\n    }\n  }\n\n  for y in 0..H - PALETTE {\n    for x in 0..W {\n      let c = at(x, y);\n      let shade = shade_of(c);\n      let m = material(c);\n      let r = 0.0;\n      let g = 0.0;\n      let b = 0.0;\n      if m == EMPTY {\n        let dusk = 1.0 - float(y) / H;\n        r = 0.05 * dusk + 0.01;\n        g = 0.07 * dusk + 0.015;\n        b = 0.16 * dusk + 0.03;\n      } else if m == SAND {\n        r = 0.72 + 0.012 * shade;\n        g = 0.52 + 0.01 * shade;\n        b = 0.24 + 0.006 * shade;\n      } else if m == WATER {\n        let wave = 0.06 * sin(float(x) * 0.4 + time * 3.0 + float(y) * 0.7);\n        r = 0.05 + wave;\n        g = 0.22 + wave + 0.015 * shade;\n        b = 0.55 + 0.02 * shade;\n      } else if m == STONE {\n        r = 0.32 + 0.012 * shade;\n        g = 0.3 + 0.012 * shade;\n        b = 0.33 + 0.012 * shade;\n      } else {\n        let heat = 1.0 - float(shade) / 24.0;\n        r = 0.95;\n        g = 0.35 + 0.5 * heat;\n        b = 0.1 * heat;\n      }\n      pixel(x, y, rgb(r, g, b));\n    }\n  }\n\n  // Palette strip: sand, water, stone, fire, eraser.\n  for x in 0..W {\n    let seg = x * 5 / W;\n    let active = seg == brush - 1 || (brush == EMPTY && seg == 4);\n    for y in H - PALETTE..H {\n      let edge = y == H - PALETTE ? active ? 1.0 : 0.25 : 0.0;\n      let t = edge;\n      let r = 0.0;\n      let g = 0.0;\n      let b = 0.0;\n      if seg == 0 { r = 0.72; g = 0.52; b = 0.24; }\n      if seg == 1 { r = 0.05; g = 0.22; b = 0.55; }\n      if seg == 2 { r = 0.33; g = 0.31; b = 0.34; }\n      if seg == 3 { r = 0.95; g = 0.5; b = 0.1; }\n      if seg == 4 { r = 0.12; g = 0.12; b = 0.16; }\n      pixel(x, y, rgb(r * (0.4 + 0.6 * t), g * (0.4 + 0.6 * t), b * (0.4 + 0.6 * t)));\n    }\n  }\n  if mouse_down() && mouse_y() >= H - PALETTE - 1.0 && mouse_y() < H - 2.0 {\n    let seg = int(mouse_x()) * 5 / W;\n    brush = seg == 4 ? EMPTY : seg + 1;\n  }\n}\n" },
+  { name: "boids", file: "boids.flint", source: "// A flock of 400 birds, simulated the classic way: each one steers toward\n// its neighbours' centre, matches their heading, and keeps a polite distance.\n// Those three urges, nothing more, produce the swirling murmuration you see.\n//\n// Every bird leaves a fading trail; hold the mouse down to scatter the flock\n// away from the cursor.\n\nstruct Vec2 { x: float, y: float }\nstruct Boid { pos: Vec2, vel: Vec2 }\n\nconst W = 320;\nconst H = 200;\nconst N = 400;\nconst SEE = 34.0;          // how far a bird sees\nconst SPACE = 9.0;         // how much personal space it wants\nconst MAX_SPEED = 3.2;\n\nfn dot(a: Vec2, b: Vec2) -> float { return a.x * b.x + a.y * b.y; }\nfn length(v: Vec2) -> float { return sqrt(dot(v, v)); }\nfn normalize(v: Vec2) -> Vec2 { return v / max(length(v), 1e-9); }\nfn limit(v: Vec2, cap: float) -> Vec2 { let len = length(v); return len > cap ? v * (cap / len) : v; }\n\nlet flock = [Boid(Vec2(0, 0), Vec2(0, 0)); N];\nlet glow = [0.0; W * H];   // trail brightness per pixel\n\nfn init() {\n  screen(W, H);\n  seed(99);\n  for i in 0..N {\n    flock[i] = Boid(Vec2(rand() * W, rand() * H), Vec2(rand() - 0.5, rand() - 0.5) * 2.0);\n  }\n}\n\nfn frame(time: float) {\n  let predator = mouse_down();\n  let mx = mouse_x();\n  let my = mouse_y();\n\n  for i in 0..N {\n    let me = flock[i];\n    let count = 0;\n    let centre = Vec2(0, 0);\n    let heading = Vec2(0, 0);\n    let push = Vec2(0, 0);\n\n    for j in 0..N {\n      if i == j { continue; }\n      let other = flock[j];\n      let away = me.pos - other.pos;\n      let dist2 = dot(away, away);\n      if dist2 > SEE * SEE { continue; }\n      count += 1;\n      centre += other.pos;\n      heading += other.vel;\n      if dist2 < SPACE * SPACE { push += away / max(dist2, 0.01); }\n    }\n\n    let steer = Vec2(0, 0);\n    if count > 0 {\n      steer += normalize(centre / count - me.pos) * 0.22;   // cohesion: drift toward the group\n      steer += normalize(heading) * 0.38;                   // alignment: match the flow\n      steer += normalize(push) * 0.85 * (length(push) > 0.0 ? 1.0 : 0.0); // separation\n    }\n    steer += Vec2(rand() - 0.5, rand() - 0.5) * 0.15;       // wander\n    if predator {\n      let away = me.pos - Vec2(mx, my);\n      let dist = length(away);\n      if dist < 60.0 { steer += normalize(away) * (1.0 - dist / 60.0) * 1.4; }\n    }\n    // Soft walls: steer inward near the edges.\n    let margin = 30.0;\n    if me.pos.x < margin { steer += Vec2(1.2 * (1.0 - me.pos.x / margin), 0); }\n    if me.pos.x > W - margin { steer += Vec2(-1.2 * (1.0 - (W - me.pos.x) / margin), 0); }\n    if me.pos.y < margin { steer += Vec2(0, 1.2 * (1.0 - me.pos.y / margin)); }\n    if me.pos.y > H - margin { steer += Vec2(0, -1.2 * (1.0 - (H - me.pos.y) / margin)); }\n\n    let vel = limit(me.vel + steer, MAX_SPEED);\n    vel = length(vel) < 0.8 ? normalize(vel) * 0.8 : vel;\n    // Never actually leave the screen.\n    let pos = me.pos + vel;\n    if pos.x < 2.0 { vel.x = abs(vel.x); pos.x = 2.0; }\n    if pos.x > W - 2.0 { vel.x = -abs(vel.x); pos.x = W - 2.0; }\n    if pos.y < 2.0 { vel.y = abs(vel.y); pos.y = 2.0; }\n    if pos.y > H - 2.0 { vel.y = -abs(vel.y); pos.y = H - 2.0; }\n    flock[i] = Boid(pos, vel);\n  }\n\n  // Trails decay, then the birds burn bright pixels into them.\n  for i in 0..len(glow) { glow[i] = glow[i] * 0.945; }\n  for i in 0..N {\n    let x = int(flock[i].pos.x);\n    let y = int(flock[i].pos.y);\n    if x >= 1 && x < W - 1 && y >= 1 && y < H - 1 {\n      glow[y * W + x] = 1.0;\n      glow[y * W + x - 1] = max(glow[y * W + x - 1], 0.6);\n      glow[y * W + x + 1] = max(glow[y * W + x + 1], 0.6);\n      glow[y * W + x - W] = max(glow[y * W + x - W], 0.6);\n      glow[y * W + x + W] = max(glow[y * W + x + W], 0.6);\n    }\n  }\n\n  for y in 0..H {\n    for x in 0..W {\n      let g = glow[y * W + x];\n      let soft = g * g * (3.0 - 2.0 * g);\n      // Deep indigo night, cool white-hot trails.\n      let r = 0.03 + 0.85 * soft;\n      let gg = 0.03 + 0.75 * soft;\n      let b = 0.1 + 0.85 * sqrt(g);\n      pixel(x, y, rgb(r, gg, b));\n    }\n  }\n}\n" },
+  { name: "doom fire", file: "fire.flint", source: "// The fire effect from the original Doom (1993): heat lives at the bottom,\n// and each pixel copies the heat of the pixel beneath it, minus a little\n// random decay. Fire is just bookkeeping.\n//\n// Hold the mouse down to drop fire wherever you like.\n\nconst W = 240;\nconst H = 160;\nconst HEAT_MAX = 36;\n\nlet heat = [0; W * H];\nlet palette = [0; HEAT_MAX + 1];\n\nfn init() {\n  screen(W, H);\n  seed(31337);\n  // The classic Doom palette: black to red to yellow to white.\n  for i in 0..HEAT_MAX + 1 {\n    let t = float(i) / HEAT_MAX;\n    let r = clamp(3.2 * t, 0.0, 1.0);\n    let g = clamp(3.2 * t - 0.8, 0.0, 1.0) * clamp(3.2 * t - 0.8, 0.0, 1.0);\n    let b = clamp(5.0 * t - 2.6, 0.0, 1.0);\n    palette[i] = rgb(r, g, b * b);\n  }\n}\n\nfn frame(time: float) {\n  // The bottom row is an infinite bed of embers.\n  for x in 0..W {\n    heat[(H - 1) * W + x] = HEAT_MAX;\n  }\n\n  if mouse_down() {\n    let cx = int(mouse_x());\n    let cy = int(mouse_y());\n    for dy in -6..7 {\n      for dx in -6..7 {\n        if dx * dx + dy * dy > 42 { continue; }\n        let px = cx + dx;\n        let py = cy + dy;\n        if px >= 0 && px < W && py >= 0 && py < H { heat[py * W + px] = HEAT_MAX; }\n      }\n    }\n  }\n\n  // Fire climbs: each pixel inherits from the one below, slightly dimmed and sideways-drifted.\n  for y in 0..H - 1 {\n    for x in 0..W {\n      let below = heat[(y + 1) * W + x];\n      if below == 0 { continue; }\n      let decay = int(rand() * 3.0);\n      let drift = int(rand() * 3.0) - 1;\n      let tx = x + drift;\n      if tx < 0 || tx >= W { continue; }\n      heat[y * W + tx] = max(below - decay, 0);\n    }\n  }\n\n  for i in 0..len(heat) {\n    pixel(i % W, i / W, palette[heat[i]]);\n  }\n}\n" },
+  { name: "console & benchmarks", file: "benchmark.flint", source: "// No canvas here — this program just computes and prints. Flint programs can\n// be pure console tools: everything happens in `init` and top-level code,\n// and the output lands in the console panel.\n\nconst LIMIT = 5000000;\n\n// Every prime below LIMIT, via the sieve of Eratosthenes.\nfn sieve(n: int) -> int {\n  let composite = [false; n + 1];\n  let count = 0;\n  for i in 2..n + 1 {\n    if composite[i] { continue; }\n    count += 1;\n    if i > n / i { continue; } // i*i would overflow 32 bits, and nothing needs marking anyway\n    let j = i * i;\n    while j <= n {\n      composite[j] = true;\n      j += i;\n    }\n  }\n  return count;\n}\n\n// The Collatz sequence: halve even numbers, triple-and-add-one odd ones.\nfn collatz_length(n: int) -> int {\n  let steps = 0;\n  let v = n;\n  while v != 1 {\n    v = v % 2 == 0 ? v / 2 : 3 * v + 1;\n    steps += 1;\n  }\n  return steps;\n}\n\nfn longest_collatz_up_to(limit: int) -> int {\n  let best = 0;\n  let best_at = 0;\n  for start in 1..limit + 1 {\n    let steps = collatz_length(start);\n    if steps > best {\n      best = steps;\n      best_at = start;\n    }\n  }\n  print(\"longest Collatz chain below\", limit, \"starts at\", best_at, \"and takes\", best, \"steps\");\n  return best;\n}\n\nfn fib(n: int) -> int {\n  return n < 2 ? n : fib(n - 1) + fib(n - 2);\n}\n\nfn init() {\n  let t0 = clock();\n  let count = sieve(LIMIT);\n  print(\"sieve:\", count, \"primes below\", LIMIT, \"in\", int((clock() - t0) * 10.0) / 10.0, \"ms\");\n\n  t0 = clock();\n  longest_collatz_up_to(100000);\n  print(\"collatz:\", int((clock() - t0) * 10.0) / 10.0, \"ms\");\n\n  t0 = clock();\n  let answer = fib(32);\n  print(\"fib(32) =\", answer, \"in\", int((clock() - t0) * 10.0) / 10.0, \"ms (naive recursion)\");\n}\n\n// Small exercises while you watch: an animation with no canvas at all.\nfn frame(time: float) {\n  if fract(time / 3.0) < 0.02 {\n    print(\"still computing after\", int(time), \"seconds\");\n  }\n}\n" }
+]; };
+function require(id) {
+  if (__cache[id]) return __cache[id].exports;
+  var module = { exports: {} };
+  __cache[id] = module;
+  __modules[id](module, module.exports, require);
+  return module.exports;
+}
+__modules["playground/app.js"] = function (module, exports, require) {
+const { compile: compile } = require("src/compiler/index.js");
+const { Editor: Editor } = require("playground/editor.js");
+const { Runner: Runner } = require("playground/runner.js");
+const { annotateWat: annotateWat } = require("playground/highlight.js");
+const examples = require("virtual:examples").default;
+
+const COMPILE_DELAY = 220;
+const MAX_CONSOLE_LINES = 600;
+
+const $ = (id) => document.getElementById(id);
+
+const editor = new Editor($('editor'), scheduleCompile);
+const canvas = $('screen');
+const ctx = canvas.getContext('2d');
+let compiled = null;
+let frameMs = null;
+let compileTimer;
+let rafPending = false;
+let runtimeError = '';
+let problems = [];
+let editing = false;
+let hasFrame = false;
+let currentExample = '';
+let lastHealth = '';
+
+function printLine(text, isError = false) {
+  const out = $('console-out');
+  const div = document.createElement('div');
+  if (isError) div.className = 'err-line';
+  div.textContent = text;
+  out.appendChild(div);
+  while (out.childElementCount > MAX_CONSOLE_LINES) out.firstChild.remove();
+}
+
+function selectTab(name) {
+  for (const tab of document.querySelectorAll('.tab')) {
+    tab.classList.toggle('active', tab.dataset.tab === name);
+    tab.setAttribute('aria-pressed', String(tab.dataset.tab === name));
+  }
+  for (const panel of document.querySelectorAll('.panel')) panel.hidden = panel.id !== 'panel-' + name;
+}
+for (const tab of document.querySelectorAll('.tab')) {
+  tab.addEventListener('click', () => selectTab(tab.dataset.tab));
+}
+selectTab('console');
+
+function draw(msg) {
+  canvas.hidden = !msg.pixels;
+  $('canvas-empty').hidden = Boolean(msg.pixels);
+  $('png-btn').disabled = !msg.pixels;
+  if (!msg.pixels) return;
+  if (canvas.width !== msg.width || canvas.height !== msg.height) {
+    canvas.width = msg.width;
+    canvas.height = msg.height;
+    canvas.style.setProperty('--ratio', msg.width / msg.height);
+  }
+  ctx.putImageData(new ImageData(msg.pixels, msg.width, msg.height), 0, 0);
+}
+
+const runner = new Runner({
+  onReady(msg) {
+    hasFrame = msg.hasFrame;
+    draw(msg);
+    updateStats();
+    if (hasFrame) pump();
+  },
+  onFrame(msg) {
+    frameMs = frameMs ? frameMs * 0.85 + msg.ms * 0.15 : msg.ms;
+    draw(msg);
+    updateStats();
+    pump();
+  },
+  onError(err) {
+    const where = err.line ? ' (line ' + err.line + (err.fn ? ', in ' + err.fn : '') + ')' : '';
+    runtimeError = 'runtime error' + where + ': ' + err.message;
+    printLine(runtimeError, true);
+    selectTab('console');
+    $('panel-console').scrollTop = $('panel-console').scrollHeight;
+    updateStats();
+  },
+  onPrints(lines) {
+    for (const line of lines) printLine(line);
+    $('panel-console').scrollTop = $('panel-console').scrollHeight;
+  },
+});
+
+function pump() {
+  if (rafPending || !runner.playing) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    runner.tick();
+  });
+}
+
+canvas.addEventListener('pointermove', (event) => {
+  const rect = canvas.getBoundingClientRect();
+  runner.mouse.x = (event.clientX - rect.left) * (canvas.width / rect.width);
+  runner.mouse.y = (event.clientY - rect.top) * (canvas.height / rect.height);
+});
+canvas.addEventListener('pointerdown', (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  runner.mouse.down = true;
+  const rect = canvas.getBoundingClientRect();
+  runner.mouse.x = (event.clientX - rect.left) * (canvas.width / rect.width);
+  runner.mouse.y = (event.clientY - rect.top) * (canvas.height / rect.height);
+});
+canvas.addEventListener('pointerup', () => { runner.mouse.down = false; });
+canvas.addEventListener('pointercancel', () => { runner.mouse.down = false; });
+
+// ------------------------------------------------------------------ compile
+
+function scheduleCompile() {
+  clearTimeout(compileTimer);
+  editing = true;
+  clearExampleLink();
+  currentExample = '';
+  draft = editor.value;
+  draftOption.hidden = false;
+  picker.value = '';
+  save();
+  updateStats();
+  compileTimer = setTimeout(recompile, COMPILE_DELAY);
+}
+
+function startProgram() {
+  $('console-out').replaceChildren();
+  $('png-btn').disabled = true;
+  canvas.hidden = true;
+  $('canvas-empty').hidden = true;
+  runtimeError = '';
+  hasFrame = false;
+  frameMs = null;
+  runner.resetClock();
+  runner.load(compiled.bytes, compiled.debug);
+  updateStats();
+}
+
+function recompile() {
+  clearTimeout(compileTimer);
+  editing = false;
+  const result = compile(editor.value);
+  problems = result.diagnostics;
+  showProblems(problems);
+  if (!result.ok) {
+    updateStats();
+    return;
+  }
+  compiled = result;
+  $('wat-out').innerHTML = annotateWat(result.wat());
+  startProgram();
+}
+
+// Keep diagnostics separate from the last successful worker's frame updates.
+function updateStats() {
+  const blocked = editing || problems.length > 0 || !compiled;
+  $('download-btn').disabled = blocked;
+  $('restart-btn').disabled = blocked;
+  $('pause-btn').disabled = !hasFrame || Boolean(runtimeError);
+  const stats = $('stats');
+  const parts = [];
+  let state = 'ok';
+  if (editing) state = 'checking…';
+  else if (problems.length) {
+    state = problems.length + (problems.length === 1 ? ' error' : ' errors');
+    if (compiled) parts.push('showing last good version');
+  } else if (runtimeError) state = runtimeError;
+  else if (compiled) {
+    parts.push((compiled.stats.bytes / 1024).toFixed(1) + ' KB wasm', 'compiled in ' + compiled.stats.ms.toFixed(1) + ' ms');
+    if (hasFrame && frameMs !== null) parts.push(runner.playing ? frameMs.toFixed(1) + ' ms/frame' : 'paused');
+  }
+  const label = document.createElement('span');
+  label.className = editing ? '' : problems.length || runtimeError ? 'bad' : 'ok';
+  label.textContent = state;
+  stats.replaceChildren(label, parts.join('  ·  '));
+  if (state !== lastHealth) $('health').textContent = lastHealth = state;
+}
+
+function showProblems(diagnostics) {
+  editor.setRanges(diagnostics.map((d) => ({ start: d.start, end: Math.max(d.end, d.start + 1), line: d.line })));
+  $('problem-count').textContent = diagnostics.length > 0 ? String(diagnostics.length) : '';
+  const list = $('problems-list');
+  list.innerHTML = '';
+  if (diagnostics.length === 0) {
+    list.innerHTML = '<div class="problems-empty">no problems — the program compiled cleanly</div>';
+    return;
+  }
+  for (const diag of diagnostics) {
+    const item = document.createElement('button');
+    item.className = 'problem';
+    item.innerHTML = `<span class="loc">${diag.line}:${diag.col}</span> <span class="msg"></span>${diag.hint ? ` <span class="hint"></span>` : ''}`;
+    item.querySelector('.msg').textContent = diag.message;
+    if (diag.hint) item.querySelector('.hint').textContent = diag.hint;
+    item.addEventListener('click', () => editor.reveal(diag.line, diag.col));
+    list.appendChild(item);
+  }
+}
+
+// ------------------------------------------------------------------ actions
+
+const picker = $('example-picker');
+const draftOption = new Option('your draft', '');
+picker.add(draftOption);
+for (const example of examples) picker.add(new Option(example.name, example.file));
+const STORAGE_KEY = 'flint.playground.v1';
+let draft = null;
+
+function clearExampleLink() {
+  if (!location.search || location.protocol === 'file:') return;
+  const url = new URL(location.href);
+  url.searchParams.delete('example');
+  history.replaceState(history.state, '', url);
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ draft, file: currentExample }));
+  } catch { /* A local file or private browser can have storage disabled. */ }
+}
+
+function loadExample(file) {
+  const example = examples.find((item) => item.file === file);
+  currentExample = example?.file ?? '';
+  picker.value = currentExample;
+  editor.value = example?.source ?? draft;
+  editor.input.scrollTop = 0;
+  editor.input.scrollLeft = 0;
+  editor.input.setSelectionRange(0, 0);
+  editor.syncScroll();
+  selectTab('console');
+  setPlaying(true);
+  recompile();
+  save();
+}
+picker.addEventListener('change', () => {
+  clearExampleLink();
+  loadExample(picker.value);
+});
+
+function setPlaying(playing) {
+  runner.setPlaying(playing);
+  $('pause-btn').classList.toggle('paused', !playing);
+  $('pause-btn').textContent = playing ? 'pause' : 'resume';
+  updateStats();
+  if (playing) pump();
+}
+$('pause-btn').addEventListener('click', () => setPlaying(!runner.playing));
+$('restart-btn').addEventListener('click', () => {
+  setPlaying(true);
+  startProgram();
+});
+
+function download(blob, extension) {
+  if (!blob) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = (currentExample.split('.')[0] || 'sketch') + '.' + extension;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+$('download-btn').addEventListener('click', () => download(new Blob([compiled.bytes], { type: 'application/wasm' }), 'wasm'));
+$('source-btn').addEventListener('click', () => download(new Blob([editor.value], { type: 'text/plain' }), 'flint'));
+$('png-btn').addEventListener('click', () => canvas.toBlob((blob) => download(blob, 'png')));
+
+document.addEventListener('keydown', (event) => {
+  if ($('reference').open) return;
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    setPlaying(true);
+    recompile();
+    return;
+  }
+  if (event.target !== document.body || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === ' ') { event.preventDefault(); $('pause-btn').click(); }
+  if (event.key.toLowerCase() === 'r') $('restart-btn').click();
+});
+
+$('reference-link').addEventListener('click', () => $('reference').showModal());
+$('reference-close').addEventListener('click', () => $('reference').close());
+$('reference').addEventListener('click', (event) => {
+  if (event.target === $('reference')) $('reference').close();
+});
+
+$('reference-body').innerHTML = `
+<h2>shape of a program</h2>
+<p>Top-level statements run once, in order. If you define <code>fn init()</code> it runs next;
+if you define <code>fn frame(t: float)</code> it runs once per animation frame, with <code>t</code>
+in seconds. Declare the framebuffer size anywhere at the top level with <code>screen(width, height)</code>,
+then draw with <code>pixel(x, y, rgb(r, g, b))</code>, where the channels are 0.0–1.0.</p>
+<pre>fn init() { screen(200, 120); }
+
+fn frame(t: float) {
+  for y in 0..height() {
+    for x in 0..width() {
+      pixel(x, y, rgb(x / 200.0, y / 120.0, 0.5 + 0.5 * sin(t)));
+    }
+  }
+}</pre>
+<h2>types</h2>
+<p><code>int</code> (32-bit, wraps), <code>float</code> (64-bit), <code>bool</code>. Ints widen to floats
+implicitly; the reverse needs <code>int(x)</code>. Arrays are <code>[T]</code>, made with
+<code>[value; length]</code> or <code>[a, b, c]</code>, read and written with <code>a[i]</code>,
+measured with <code>len(a)</code>. Array access is bounds-checked; violations are reported with the line number.</p>
+<h2>structs</h2>
+<p>Structs are plain values — no allocation, no identity. If every field is a float, arithmetic
+operators work component-wise:</p>
+<pre>struct Vec3 { x: float, y: float, z: float }
+
+fn dot(a: Vec3, b: Vec3) -> float { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+let v = Vec3(1, 2, 3) * 2 + Vec3(0.5, 0, 0);
+print(dot(v, -v));</pre>
+<h2>syntax</h2>
+<table>
+<tr><th>binding</th><td><code>let x = 1; let y: float = 2; const N = 10;</code></td></tr>
+<tr><th>functions</th><td><code>fn add(a: int, b: int) -> int { return a + b; }</code></td></tr>
+<tr><th>control flow</th><td><code>if</code> / <code>else</code>, <code>while</code>, <code>for i in 0..n</code>, <code>break</code>, <code>continue</code>, <code>return</code></td></tr>
+<tr><th>operators</th><td><code>+ - * / %</code> &nbsp;<code>&amp; | ^ &lt;&lt; &gt;&gt; &gt;&gt;&gt;</code> &nbsp;<code>== != &lt; &lt;= &gt; &gt;=</code> &nbsp;<code>&amp;&amp; || !</code> &nbsp;<code>cond ? a : b</code></td></tr>
+<tr><th>compound</th><td><code>+= -= *= /= %= &amp;= |= ^= &lt;&lt;= &gt;&gt;=</code></td></tr>
+</table>
+<h2>built-ins</h2>
+<p><code>sqrt floor ceil trunc sin cos tan asin acos atan atan2 exp log pow</code> (floats),
+<code>abs min max</code> (ints or floats), <code>clamp mix fract round sign step smoothstep</code>,
+<code>rgb(r, g, b)</code>, <code>pixel(x, y, color)</code>, <code>clear(color)</code>,
+<code>width() height()</code>, <code>rand() rand_int() seed(n)</code>, <code>clock()</code>,
+<code>print(...)</code>, <code>len(a)</code>, <code>int(x) float(x)</code>,
+and <code>mouse_x() mouse_y() mouse_down()</code> for input.</p>
+<h2>things worth knowing</h2>
+<p>Small single-expression functions can be inlined. Constants are folded. Every function is
+exported from the wasm module, so a <code>flint build</code> binary is usable from any host.
+Integer division by zero and out-of-bounds indexing trap with the offending line; unbounded recursion is
+caught too. Arrays share memory. Assigning one to another variable aliases it. Allocate long-lived arrays once in initialization. Memory is reclaimed on restart.</p>
+<p>Use Ctrl/Cmd + Enter to restart and Ctrl/Cmd + / to toggle a comment. Press Escape before Tab to leave the editor. The playground keeps one draft in this browser when storage is available. Save the source to keep your own copy.</p>
+`;
+
+// The same bundle runs as a downloaded file or under the Pages project path.
+if (location.pathname.endsWith('/playground/') && location.protocol !== 'file:') {
+  $('brand-name').href = '../';
+}
+let initial = examples[0].file;
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if (typeof saved?.draft === 'string') draft = saved.draft;
+  if (examples.some((item) => item.file === saved?.file) || (saved?.file === '' && draft !== null)) initial = saved.file;
+} catch { /* Invalid or inaccessible storage. */ }
+// Only bundled examples can be selected through a URL. Keep the stored draft.
+const requested = new URLSearchParams(location.search).get('example');
+const linked = examples.find((item) => item.file === requested + '.flint');
+if (linked) initial = linked.file;
+draftOption.hidden = draft === null;
+loadExample(initial);
+
+};
+__modules["src/compiler/index.js"] = function (module, exports, require) {
+const { SourceFile: SourceFile, diagnostic: diagnostic, formatDiagnostic: formatDiagnostic } = require("src/compiler/diagnostics.js");
+const { tokenize: tokenize } = require("src/compiler/lexer.js");
+const { parse: parse } = require("src/compiler/parser.js");
+const { check: check } = require("src/compiler/checker.js");
+const { generate: generate } = require("src/compiler/codegen.js");
+const { encodeModule: encodeModule } = require("src/compiler/wasm.js");
+const { printWat: printWat } = require("src/compiler/wat.js");
+const { PRELUDE: PRELUDE } = require("src/compiler/builtins.js");
+
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/**
+ * Compiles Flint source to a WebAssembly binary.
+ *
+ * On success: `{ ok: true, bytes, debug, wat(), stats, diagnostics: [] }`.
+ * On failure: `{ ok: false, diagnostics }`, where each diagnostic has `message`, `start`, `end`
+ * (source offsets), 1-based `line`/`col`, and an optional `hint`.
+ */
+function compile(source, { boundsChecks = true } = {}) {
+  try {
+    return compileSource(source, boundsChecks);
+  } catch (err) {
+    if (!(err instanceof RangeError) || !/call stack|recursion/i.test(err.message)) throw err;
+    const file = new SourceFile(source);
+    const diag = diagnostic('source is nested too deeply', 0, 1, 'split the expression into smaller bindings');
+    return { ok: false, file, diagnostics: [{ ...diag, line: 1, col: 1 }] };
+  }
+}
+
+function compileSource(source, boundsChecks) {
+  const started = now();
+  const file = new SourceFile(source);
+  const diagnostics = [];
+  const fail = () => {
+    diagnostics.sort((a, b) => a.start - b.start);
+    for (const diag of diagnostics) Object.assign(diag, file.position(diag.start));
+    return { ok: false, diagnostics, file };
+  };
+
+  // Each phase only runs on input the previous one accepted, so one mistake is reported once.
+  const lexed = tokenize(source);
+  for (const error of lexed.errors) diagnostics.push(error);
+  if (diagnostics.length > 0) return fail();
+  const program = parse(source, lexed.tokens, diagnostics);
+  if (diagnostics.length > 0) return fail();
+
+  const preludeErrors = [];
+  const prelude = parse(PRELUDE, tokenize(PRELUDE).tokens, preludeErrors);
+  const checked = check(prelude, program, diagnostics);
+  if (preludeErrors.length > 0) throw new Error(`prelude failed to parse: ${preludeErrors[0].message}`);
+  if (diagnostics.length > 0) return fail();
+
+  const module = generate(checked, file, { boundsChecks });
+  const { bytes, debug } = encodeModule(module);
+  if (!WebAssembly.validate(bytes)) {
+    diagnostics.push(diagnostic('generated WebAssembly failed validation in this engine', 0, 1, 'check engine size limits or report a compiler issue'));
+    return fail();
+  }
+  return {
+    ok: true,
+    bytes,
+    debug,
+    diagnostics,
+    file,
+    wat: () => printWat(module, file),
+    stats: { ms: now() - started, bytes: bytes.length, functions: module.funcs.length, imports: module.imports.length },
+  };
+}
+
+Object.assign(exports, { SourceFile: SourceFile, diagnostic: diagnostic, formatDiagnostic: formatDiagnostic, tokenize: tokenize });
+
+Object.assign(exports, { compile });
+};
+__modules["src/compiler/diagnostics.js"] = function (module, exports, require) {
+/** Source text plus a line index, used to turn byte offsets into line/column positions. */
+class SourceFile {
+  constructor(text) {
+    this.text = text;
+    this.lineStarts = [0];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) === 10) this.lineStarts.push(i + 1);
+    }
+  }
+
+  /** 1-based line number containing `offset`. */
+  lineOf(offset) {
+    const starts = this.lineStarts;
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  }
+
+  position(offset) {
+    const line = this.lineOf(offset);
+    return { line, col: offset - this.lineStarts[line - 1] + 1 };
+  }
+
+  lineText(line) {
+    const start = this.lineStarts[line - 1];
+    const end = line < this.lineStarts.length ? this.lineStarts[line] : this.text.length;
+    return this.text.slice(start, end).replace(/[\r\n]+$/, '');
+  }
+}
+
+function diagnostic(message, start, end, hint = null) {
+  return { severity: 'error', message, start, end: Math.max(end, start), hint };
+}
+
+const ANSI = { red: '\x1b[31;1m', blue: '\x1b[34;1m', bold: '\x1b[1m', dim: '\x1b[2m', reset: '\x1b[0m' };
+
+/** Renders a diagnostic with a source excerpt and a caret underline, rustc style. */
+function formatDiagnostic(diag, file, { color = false, filename = null } = {}) {
+  const paint = (code, text) => (color ? `${ANSI[code]}${text}${ANSI.reset}` : text);
+  const { line, col } = file.position(diag.start);
+  const text = file.lineText(line).replace(/\t/g, ' ');
+  const gutter = ' '.repeat(String(line).length);
+  const width = Math.max(1, Math.min(diag.end - diag.start, text.length - col + 1));
+  const where = filename ? `${filename}:${line}:${col}` : `${line}:${col}`;
+  const out = [
+    `${paint('red', 'error')}${paint('bold', `: ${diag.message}`)}`,
+    `${gutter}${paint('blue', '-->')} ${where}`,
+    `${gutter} ${paint('blue', '|')}`,
+    `${paint('blue', `${line} |`)} ${text}`,
+    `${gutter} ${paint('blue', '|')} ${' '.repeat(col - 1)}${paint('red', '^'.repeat(width))}`,
+  ];
+  if (diag.hint) out.push(`${gutter} ${paint('blue', '=')} ${paint('bold', 'hint')}: ${diag.hint}`);
+  return out.join('\n');
+}
+
+Object.assign(exports, { diagnostic, formatDiagnostic, SourceFile });
+};
+__modules["src/compiler/lexer.js"] = function (module, exports, require) {
+const { diagnostic: diagnostic } = require("src/compiler/diagnostics.js");
+
+const KEYWORDS = new Set(['fn', 'let', 'const', 'struct', 'if', 'else', 'while', 'for', 'in', 'return', 'break', 'continue', 'true', 'false']);
+
+// Longest first, so that maximal munch falls out of a linear scan.
+const OPERATORS = [
+  '>>>=', '>>>', '<<=', '>>=', '..', '->', '==', '!=', '<=', '>=', '&&', '||', '<<', '>>',
+  '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
+  '+', '-', '*', '/', '%', '<', '>', '=', '!', '&', '|', '^', '~',
+  '(', ')', '{', '}', '[', ']', ',', ';', ':', '.', '?',
+];
+
+const ESCAPES = { n: '\n', t: '\t', r: '\r', 0: '\0', '"': '"', '\\': '\\' };
+
+const isDigit = (ch) => ch >= '0' && ch <= '9';
+const isHexDigit = (ch) => isDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+const isIdentStart = (ch) => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_';
+const isIdentChar = (ch) => isIdentStart(ch) || isDigit(ch);
+
+/**
+ * Splits source text into tokens. Never throws: malformed input is reported through `errors`.
+ * With `trivia`, comments and unknown characters are kept as tokens so that an editor can
+ * colour every character of the buffer.
+ */
+function tokenize(source, { trivia = false } = {}) {
+  const tokens = [];
+  const errors = [];
+  const n = source.length;
+  let i = 0;
+
+  const push = (kind, cat, start, value) => tokens.push({ kind, cat, start, end: i, value });
+  const fail = (message, start, end, hint) => errors.push(diagnostic(message, start, end, hint));
+  const skipWhile = (pred) => { while (i < n && pred(source[i])) i += 1; };
+
+  while (i < n) {
+    const ch = source[i];
+    const start = i;
+
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      i += 1;
+    } else if (ch === '/' && source[i + 1] === '/') {
+      skipWhile((c) => c !== '\n');
+      if (trivia) push('comment', 'comment', start);
+    } else if (ch === '/' && source[i + 1] === '*') {
+      const close = source.indexOf('*/', i + 2);
+      if (close < 0) fail('unterminated block comment', start, start + 2);
+      i = close < 0 ? n : close + 2;
+      if (trivia) push('comment', 'comment', start);
+    } else if (isIdentStart(ch)) {
+      skipWhile(isIdentChar);
+      const text = source.slice(start, i);
+      if (KEYWORDS.has(text)) push(text, 'kw', start, text);
+      else push('ident', 'ident', start, text);
+    } else if (isDigit(ch)) {
+      let value = 0;
+      let isFloat = false;
+      if (ch === '0' && (source[i + 1] === 'x' || source[i + 1] === 'X')) {
+        i += 2;
+        const digitsStart = i;
+        skipWhile((c) => isHexDigit(c) || c === '_');
+        const digits = source.slice(digitsStart, i).replace(/_/g, '').replace(/^0+(?=.)/, '');
+        if (!digits || (i < n && isIdentChar(source[i]))) {
+          skipWhile(isIdentChar);
+          fail('invalid hexadecimal literal', start, i);
+        } else if (digits.length > 8) {
+          fail('hexadecimal literal does not fit in 32 bits', start, i);
+        } else {
+          value = parseInt(digits, 16) | 0;
+        }
+      } else {
+        skipWhile((c) => isDigit(c) || c === '_');
+        if (source[i] === '.' && i + 1 < n && isDigit(source[i + 1])) {
+          isFloat = true;
+          i += 1;
+          skipWhile((c) => isDigit(c) || c === '_');
+        }
+        const exp = source[i] === 'e' || source[i] === 'E';
+        const sign = source[i + 1] === '+' || source[i + 1] === '-';
+        if (exp && i + 1 < n && (isDigit(source[i + 1]) || (sign && i + 2 < n && isDigit(source[i + 2])))) {
+          isFloat = true;
+          i += 2;
+          skipWhile(isDigit);
+        }
+        if (i < n && isIdentStart(source[i])) {
+          skipWhile(isIdentChar);
+          fail('invalid number literal', start, i);
+        } else {
+          value = Number(source.slice(start, i).replace(/_/g, ''));
+          if (!isFloat && value > 2147483647) {
+            fail('integer literal is too large for `int`', start, i, 'the largest `int` is 2147483647; write a `float` literal such as `1e10` for bigger values');
+            value = 0;
+          }
+        }
+      }
+      tokens.push({ kind: 'num', cat: 'num', start, end: i, value, isFloat });
+    } else if (ch === '"') {
+      let value = '';
+      let closed = false;
+      i += 1;
+      while (i < n && source[i] !== '\n') {
+        const c = source[i];
+        if (c === '"') { closed = true; i += 1; break; }
+        if (c === '\\' && i + 1 < n) {
+          const esc = ESCAPES[source[i + 1]];
+          if (esc === undefined) fail(`unknown escape sequence \`\\${source[i + 1]}\``, i, i + 2);
+          value += esc ?? source[i + 1];
+          i += 2;
+        } else {
+          value += c;
+          i += 1;
+        }
+      }
+      if (!closed) fail('unterminated string literal', start, i);
+      push('str', 'str', start, value);
+    } else {
+      const op = OPERATORS.find((candidate) => source.startsWith(candidate, i));
+      if (op) {
+        i += op.length;
+        push(op, 'op', start, op);
+      } else {
+        i += source.codePointAt(i) > 0xffff ? 2 : 1;
+        fail(`unexpected character \`${source.slice(start, i)}\``, start, i);
+        if (trivia) push('error', 'error', start);
+      }
+    }
+  }
+
+  push('eof', 'eof', n);
+  return { tokens, errors };
+}
+
+Object.assign(exports, { tokenize, KEYWORDS });
+};
+__modules["src/compiler/parser.js"] = function (module, exports, require) {
+const { diagnostic: diagnostic } = require("src/compiler/diagnostics.js");
+
+class ParseError extends Error {
+  constructor(diag) {
+    super(diag.message);
+    this.diag = diag;
+  }
+}
+
+// Bitwise operators bind tighter than comparisons (unlike C), so `x & 1 == 0` means what it says.
+const BINARY_PRECEDENCE = new Map([
+  ['||', 1], ['&&', 2],
+  ['==', 3], ['!=', 3], ['<', 3], ['<=', 3], ['>', 3], ['>=', 3],
+  ['|', 4], ['^', 5], ['&', 6],
+  ['<<', 7], ['>>', 7], ['>>>', 7],
+  ['+', 8], ['-', 8],
+  ['*', 9], ['/', 9], ['%', 9],
+]);
+
+const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=', '>>>=']);
+const STATEMENT_START = new Set(['fn', 'struct', 'let', 'const', 'if', 'while', 'for', 'return', 'break', 'continue']);
+
+class Parser {
+  constructor(source, tokens, diagnostics) {
+    this.source = source;
+    this.tokens = tokens;
+    this.diagnostics = diagnostics;
+    this.pos = 0;
+  }
+
+  get tok() { return this.tokens[this.pos]; }
+
+  get prevEnd() { return this.pos > 0 ? this.tokens[this.pos - 1].end : 0; }
+
+  at(kind) { return this.tok.kind === kind; }
+
+  next() {
+    const tok = this.tok;
+    if (tok.kind !== 'eof') this.pos += 1;
+    return tok;
+  }
+
+  eat(kind) {
+    if (!this.at(kind)) return false;
+    this.pos += 1;
+    return true;
+  }
+
+  describe(tok) {
+    return tok.kind === 'eof' ? 'end of file' : `\`${this.source.slice(tok.start, tok.end)}\``;
+  }
+
+  error(message, start = this.tok.start, end = this.tok.end, hint = null) {
+    return new ParseError(diagnostic(message, start, end, hint));
+  }
+
+  expect(kind, what = `\`${kind}\``) {
+    if (this.at(kind)) return this.next();
+    const message = `expected ${what}, found ${this.describe(this.tok)}`;
+    // A missing terminator is reported where it should have been, not at whatever follows.
+    if (kind === ';' || kind === ')' || kind === ']') throw this.error(message, this.prevEnd, this.prevEnd);
+    const hint = kind === '{' && this.at('=') ? 'use `==` to compare values' : null;
+    throw this.error(message, this.tok.start, this.tok.end, hint);
+  }
+
+  /** Runs `parse`; on a syntax error, records it and skips ahead to a likely statement boundary. */
+  recover(parse) {
+    const before = this.pos;
+    try {
+      return parse();
+    } catch (err) {
+      if (!(err instanceof ParseError)) throw err;
+      this.diagnostics.push(err.diag);
+      this.synchronize();
+      if (this.pos === before) this.next();
+      return null;
+    }
+  }
+
+  synchronize() {
+    let depth = 0;
+    while (!this.at('eof')) {
+      const { kind } = this.tok;
+      if (depth === 0 && (kind === '}' || STATEMENT_START.has(kind))) return;
+      this.pos += 1;
+      if (kind === '{') depth += 1;
+      else if (kind === '}') depth -= 1;
+      if (depth === 0 && (kind === ';' || kind === '}')) return;
+    }
+  }
+
+  parseProgram() {
+    const body = [];
+    while (!this.at('eof')) {
+      const item = this.recover(() => this.parseItem(true));
+      if (item) body.push(item);
+    }
+    return { kind: 'Program', body, start: 0, end: this.source.length };
+  }
+
+  parseItem(topLevel) {
+    if (!this.at('fn') && !this.at('struct')) return this.parseStatement();
+    const misplaced = topLevel ? null : this.error(`${this.at('fn') ? 'functions' : 'structs'} can only be declared at the top level`);
+    const decl = this.at('fn') ? this.parseFn() : this.parseStruct();
+    // A nested declaration is still parsed in full, so that it yields one error rather than a cascade.
+    if (misplaced) this.diagnostics.push(misplaced.diag);
+    return misplaced ? null : decl;
+  }
+
+  parseFn() {
+    const { start } = this.next();
+    const name = this.expect('ident', 'a function name');
+    this.expect('(');
+    const params = [];
+    while (!this.at(')')) {
+      const param = this.expect('ident', 'a parameter name');
+      this.expect(':', `\`:\` and a type for parameter \`${param.value}\``);
+      const type = this.parseType();
+      params.push({ kind: 'Param', name: param.value, type, start: param.start, end: param.end });
+      if (!this.eat(',')) break;
+    }
+    this.expect(')');
+    const ret = this.eat('->') ? this.parseType() : null;
+    const body = this.parseBlock();
+    return { kind: 'FnDecl', name: name.value, nameStart: name.start, nameEnd: name.end, params, ret, body, start, end: this.prevEnd };
+  }
+
+  parseStruct() {
+    const { start } = this.next();
+    const name = this.expect('ident', 'a struct name');
+    this.expect('{');
+    const fields = [];
+    while (!this.at('}')) {
+      const field = this.expect('ident', 'a field name');
+      this.expect(':', `\`:\` and a type for field \`${field.value}\``);
+      const type = this.parseType();
+      fields.push({ name: field.value, type, start: field.start, end: field.end });
+      if (!this.eat(',')) break;
+    }
+    this.expect('}');
+    return { kind: 'StructDecl', name: name.value, nameStart: name.start, nameEnd: name.end, fields, start, end: this.prevEnd };
+  }
+
+  parseType() {
+    const { start } = this.tok;
+    if (this.eat('[')) {
+      const elem = this.parseType();
+      this.expect(']');
+      return { kind: 'ArrayType', elem, start, end: this.prevEnd };
+    }
+    const name = this.expect('ident', 'a type');
+    return { kind: 'NamedType', name: name.value, start, end: name.end };
+  }
+
+  parseBlock() {
+    const open = this.expect('{');
+    const body = [];
+    while (!this.at('}')) {
+      if (this.at('eof')) throw this.error('this `{` is never closed', open.start, open.end);
+      const stmt = this.recover(() => this.parseItem(false));
+      if (stmt) body.push(stmt);
+    }
+    this.next();
+    return { kind: 'Block', body, start: open.start, end: this.prevEnd };
+  }
+
+  parseStatement() {
+    const { kind, start } = this.tok;
+    switch (kind) {
+      case 'let':
+      case 'const': {
+        this.next();
+        const name = this.expect('ident', 'a variable name');
+        const typeAnn = this.eat(':') ? this.parseType() : null;
+        this.expect('=', `\`=\` (\`${kind}\` bindings must be initialised)`);
+        const init = this.parseExpr();
+        this.expect(';');
+        return { kind: 'Let', isConst: kind === 'const', name: name.value, nameStart: name.start, nameEnd: name.end, typeAnn, init, start, end: this.prevEnd };
+      }
+      case 'if':
+        return this.parseIf();
+      case 'while': {
+        this.next();
+        const cond = this.parseExpr();
+        const body = this.parseBlock();
+        return { kind: 'While', cond, body, start, end: this.prevEnd };
+      }
+      case 'for': {
+        this.next();
+        const name = this.expect('ident', 'a loop variable');
+        this.expect('in');
+        const from = this.parseExpr();
+        this.expect('..', '`..` (loops iterate over a range such as `0..n`)');
+        const to = this.parseExpr();
+        const body = this.parseBlock();
+        return { kind: 'For', name: name.value, nameStart: name.start, nameEnd: name.end, from, to, body, start, end: this.prevEnd };
+      }
+      case 'return': {
+        this.next();
+        const value = this.at(';') || this.at('}') ? null : this.parseExpr();
+        this.expect(';');
+        return { kind: 'Return', value, start, end: this.prevEnd };
+      }
+      case 'break':
+      case 'continue':
+        this.next();
+        this.expect(';');
+        return { kind: kind === 'break' ? 'Break' : 'Continue', start, end: this.prevEnd };
+      case '{':
+        return this.parseBlock();
+      default: {
+        const expr = this.parseExpr();
+        if (ASSIGN_OPS.has(this.tok.kind)) {
+          const op = this.next().kind;
+          const value = this.parseExpr();
+          this.expect(';');
+          return { kind: 'Assign', op, target: expr, value, start, end: this.prevEnd };
+        }
+        this.expect(';');
+        return { kind: 'ExprStmt', expr, start, end: this.prevEnd };
+      }
+    }
+  }
+
+  parseIf() {
+    const { start } = this.next();
+    const cond = this.parseExpr();
+    const then = this.parseBlock();
+    let otherwise = null;
+    if (this.eat('else')) otherwise = this.at('if') ? this.parseIf() : this.parseBlock();
+    return { kind: 'If', cond, then, else: otherwise, start, end: this.prevEnd };
+  }
+
+  parseExpr() {
+    const cond = this.parseBinary(1);
+    if (!this.eat('?')) return cond;
+    const then = this.parseExpr();
+    this.expect(':', '`:` to complete the `?:` expression');
+    const otherwise = this.parseExpr();
+    return { kind: 'Ternary', cond, then, else: otherwise, start: cond.start, end: otherwise.end };
+  }
+
+  parseBinary(minPrecedence) {
+    let left = this.parseUnary();
+    for (;;) {
+      const precedence = BINARY_PRECEDENCE.get(this.tok.kind);
+      if (!precedence || precedence < minPrecedence) return left;
+      const op = this.next().kind;
+      const right = this.parseBinary(precedence + 1);
+      left = { kind: 'Binary', op, left, right, start: left.start, end: right.end };
+    }
+  }
+
+  parseUnary() {
+    const { kind, start } = this.tok;
+    if (kind === '-' || kind === '!' || kind === '~') {
+      this.next();
+      const operand = this.parseUnary();
+      return { kind: 'Unary', op: kind, operand, start, end: operand.end };
+    }
+    return this.parsePostfix();
+  }
+
+  parsePostfix() {
+    let expr = this.parsePrimary();
+    for (;;) {
+      if (this.eat('[')) {
+        const index = this.parseExpr();
+        this.expect(']');
+        expr = { kind: 'Index', object: expr, index, start: expr.start, end: this.prevEnd };
+      } else if (this.eat('.')) {
+        const name = this.expect('ident', 'a field name');
+        expr = { kind: 'Field', object: expr, name: name.value, nameStart: name.start, nameEnd: name.end, start: expr.start, end: name.end };
+      } else if (this.at('(')) {
+        throw this.error('only named functions can be called');
+      } else {
+        return expr;
+      }
+    }
+  }
+
+  parsePrimary() {
+    const tok = this.tok;
+    const { start, end } = tok;
+    switch (tok.kind) {
+      case 'num':
+        this.next();
+        return { kind: 'Num', value: tok.value, isFloat: tok.isFloat, start, end };
+      case 'str':
+        this.next();
+        return { kind: 'Str', value: tok.value, start, end };
+      case 'true':
+      case 'false':
+        this.next();
+        return { kind: 'Bool', value: tok.kind === 'true', start, end };
+      case 'ident': {
+        this.next();
+        if (!this.eat('(')) return { kind: 'Ident', name: tok.value, start, end };
+        const args = [];
+        while (!this.at(')')) {
+          args.push(this.parseExpr());
+          if (!this.eat(',')) break;
+        }
+        this.expect(')');
+        return { kind: 'Call', callee: tok.value, calleeStart: start, calleeEnd: end, args, start, end: this.prevEnd };
+      }
+      case '(': {
+        this.next();
+        const inner = this.parseExpr();
+        this.expect(')');
+        return inner;
+      }
+      case '[': {
+        this.next();
+        if (this.eat(']')) return { kind: 'ArrayLit', elements: [], start, end: this.prevEnd };
+        const first = this.parseExpr();
+        if (this.eat(';')) {
+          const count = this.parseExpr();
+          this.expect(']');
+          return { kind: 'ArrayRepeat', value: first, count, start, end: this.prevEnd };
+        }
+        const elements = [first];
+        while (this.eat(',') && !this.at(']')) elements.push(this.parseExpr());
+        this.expect(']');
+        return { kind: 'ArrayLit', elements, start, end: this.prevEnd };
+      }
+      default:
+        throw this.error(`expected an expression, found ${this.describe(tok)}`);
+    }
+  }
+}
+
+/** Parses a token stream into an AST. Syntax errors are appended to `diagnostics`. */
+function parse(source, tokens, diagnostics) {
+  return new Parser(source, tokens, diagnostics).parseProgram();
+}
+
+Object.assign(exports, { parse });
+};
+__modules["src/compiler/checker.js"] = function (module, exports, require) {
+const { diagnostic: diagnostic } = require("src/compiler/diagnostics.js");
+const { INT: INT, FLOAT: FLOAT, BOOL: BOOL, VOID: VOID, STR: STR, ERROR: ERROR, arrayOf: arrayOf, makeStruct: makeStruct, layoutStruct: layoutStruct, isNumeric: isNumeric, isVector: isVector, slotCount: slotCount, typeName: typeName } = require("src/compiler/types.js");
+const { NATIVE_MATH: NATIVE_MATH, HOST_MATH: HOST_MATH, INTRINSICS: INTRINSICS, INTERNAL_INTRINSICS: INTERNAL_INTRINSICS } = require("src/compiler/builtins.js");
+
+const ARITHMETIC = new Set(['+', '-', '*', '/']);
+const BITWISE = new Set(['&', '|', '^', '<<', '>>', '>>>']);
+const ORDERING = new Set(['<', '<=', '>', '>=']);
+const EQUALITY = new Set(['==', '!=']);
+const LOGICAL = new Set(['&&', '||']);
+const PRIMITIVES = { __proto__: null, int: INT, float: FLOAT, bool: BOOL };
+const MAX_INLINE_SIZE = 48;
+
+const isLiteral = (node) => node.kind === 'Num' || node.kind === 'Bool';
+
+class Scope {
+  constructor(parent, isGlobal = false) {
+    this.parent = parent;
+    this.isGlobal = isGlobal;
+    this.vars = new Map();
+  }
+
+  lookup(name) {
+    for (let scope = this; scope; scope = scope.parent) {
+      const sym = scope.vars.get(name);
+      if (sym) return sym;
+    }
+    return null;
+  }
+
+  names() {
+    const names = [];
+    for (let scope = this; scope; scope = scope.parent) names.push(...scope.vars.keys());
+    return names;
+  }
+}
+
+/** Edit distance in which swapping two adjacent characters counts as a single edit. */
+function editDistance(a, b) {
+  const rows = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+  for (let i = 1; i <= a.length; i += 1) {
+    rows[i] = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const substitution = rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, substitution);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+    }
+  }
+  return rows[a.length][b.length];
+}
+
+/** "did you mean" hint for a misspelt name, or null when nothing is close enough. */
+function suggest(name, candidates) {
+  let best = null;
+  let bestDistance = (name.length < 3 ? 0 : Math.max(1, Math.floor(name.length / 3))) + 1;
+  for (const candidate of candidates) {
+    if (candidate.startsWith('__')) continue;
+    if (Math.abs(candidate.length - name.length) >= bestDistance) continue;
+    const distance = editDistance(name.toLowerCase(), candidate.toLowerCase());
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best ? `did you mean \`${best}\`?` : null;
+}
+
+function exprSize(node) {
+  if (!node || typeof node !== 'object') return 0;
+  if (Array.isArray(node)) return node.reduce((sum, child) => sum + exprSize(child), 0);
+  if (typeof node.kind !== 'string') return 0;
+  let size = 1;
+  for (const key of ['left', 'right', 'operand', 'cond', 'then', 'else', 'args', 'object', 'index', 'expr', 'value', 'count', 'elements']) {
+    if (key in node) size += exprSize(node[key]);
+  }
+  return size;
+}
+
+function hasBreak(node) {
+  switch (node.kind) {
+    case 'Break':
+      return true;
+    case 'Block':
+      return node.body.some(hasBreak);
+    case 'If':
+      return hasBreak(node.then) || (node.else !== null && hasBreak(node.else));
+    default:
+      return false;
+  }
+}
+
+/** True when control can never flow past the end of `node`. */
+function diverges(node) {
+  switch (node.kind) {
+    case 'Return':
+      return true;
+    case 'Block':
+      return node.body.some(diverges);
+    case 'If':
+      return node.else !== null && diverges(node.then) && diverges(node.else);
+    case 'While':
+      return node.cond.kind === 'Bool' && node.cond.value && !hasBreak(node.body);
+    default:
+      return false;
+  }
+}
+
+function foldInt(op, a, b) {
+  switch (op) {
+    case '+': return (a + b) | 0;
+    case '-': return (a - b) | 0;
+    case '*': return Math.imul(a, b);
+    case '/': return (a / b) | 0;
+    case '%': return (a % b) | 0;
+    case '&': return a & b;
+    case '|': return a | b;
+    case '^': return a ^ b;
+    case '<<': return a << b;
+    case '>>': return a >> b;
+    case '>>>': return (a >>> b) | 0;
+    default: return null;
+  }
+}
+
+function foldFloat(op, a, b) {
+  switch (op) {
+    case '+': return a + b;
+    case '-': return a - b;
+    case '*': return a * b;
+    case '/': return a / b;
+    case '%': return a - b * Math.trunc(a / b);
+    default: return null;
+  }
+}
+
+function compare(op, a, b) {
+  switch (op) {
+    case '<': return a < b;
+    case '<=': return a <= b;
+    case '>': return a > b;
+    case '>=': return a >= b;
+    case '==': return a === b;
+    default: return a !== b;
+  }
+}
+
+class Checker {
+  constructor(diagnostics) {
+    this.diagnostics = diagnostics;
+    this.structs = new Map();
+    this.userFns = new Map();
+    this.preludeFns = new Map();
+    this.preludeScope = new Scope(null, true);
+    this.userScope = new Scope(this.preludeScope, true);
+    this.scope = this.userScope;
+    this.inPrelude = false;
+    this.currentFn = null;
+    this.loopDepth = 0;
+  }
+
+  error(node, message, hint = null) {
+    this.diagnostics.push(diagnostic(message, node.start, node.end, hint));
+  }
+
+  errorAt(start, end, message, hint = null) {
+    this.diagnostics.push(diagnostic(message, start, end, hint));
+  }
+
+  // ---------------------------------------------------------------- declarations
+
+  run(prelude, program) {
+    const structDecls = program.body.filter((item) => item.kind === 'StructDecl');
+    for (const decl of structDecls) this.declareStruct(decl);
+    for (const decl of structDecls) this.resolveStruct(decl);
+    for (const decl of structDecls) this.layout(decl.type, []);
+
+    const fnsOf = (ast) => ast.body.filter((item) => item.kind === 'FnDecl');
+    for (const decl of fnsOf(prelude)) this.declareFn(decl, true);
+    for (const decl of fnsOf(program)) this.declareFn(decl, false);
+
+    this.checkTopLevel(prelude, this.preludeScope, true);
+    for (const decl of fnsOf(prelude)) this.checkFn(decl.info);
+    const topLevel = this.checkTopLevel(program, this.userScope, false);
+    for (const decl of fnsOf(program)) if (decl.info) this.checkFn(decl.info);
+
+    return { topLevel, fns: [...this.userFns.values()], preludeScope: this.preludeScope };
+  }
+
+  checkReserved(name, start, end) {
+    if (this.inPrelude || !name.startsWith('__')) return;
+    this.errorAt(start, end, `\`${name}\` is a reserved name`, 'names starting with `__` belong to the runtime');
+  }
+
+  declareStruct(decl) {
+    const { name } = decl;
+    this.checkReserved(name, decl.nameStart, decl.nameEnd);
+    if (PRIMITIVES[name]) this.errorAt(decl.nameStart, decl.nameEnd, `\`${name}\` is a built-in type and cannot be redefined`);
+    else if (this.structs.has(name)) this.errorAt(decl.nameStart, decl.nameEnd, `struct \`${name}\` is already defined`);
+    else if (INTRINSICS.has(name)) this.errorAt(decl.nameStart, decl.nameEnd, `\`${name}\` is a built-in function and cannot be used as a struct name`);
+    else {
+      decl.type = makeStruct(name);
+      decl.type.decl = decl;
+      this.structs.set(name, decl.type);
+    }
+  }
+
+  resolveStruct(decl) {
+    if (!decl.type) return;
+    if (decl.fields.length === 0) this.errorAt(decl.nameStart, decl.nameEnd, `struct \`${decl.name}\` must have at least one field`);
+    const seen = new Set();
+    for (const field of decl.fields) {
+      if (seen.has(field.name)) this.error(field, `field \`${field.name}\` is declared more than once`);
+      seen.add(field.name);
+      decl.type.fields.push({ name: field.name, type: this.resolveType(field.type), node: field });
+    }
+  }
+
+  /** Lays out a struct after its dependencies, rejecting structs that (transitively) contain themselves. */
+  layout(type, path) {
+    if (!type || type.laidOut) return;
+    if (path.includes(type)) {
+      const cycle = [...path.slice(path.indexOf(type)), type].map((t) => t.name).join(' -> ');
+      this.errorAt(type.decl.nameStart, type.decl.nameEnd, `struct \`${type.name}\` contains itself (${cycle})`, 'structs are stored by value; use an array to add indirection');
+      for (const field of type.fields) if (field.type.kind === 'struct') field.type = ERROR;
+      return;
+    }
+    for (const field of type.fields) if (field.type.kind === 'struct') this.layout(field.type, [...path, type]);
+    // Bound expansion before flattening a tree of nested value types into Wasm slots.
+    if (type.fields.reduce((n, field) => n + slotCount(field.type), 0) > 1000) {
+      this.error(type.decl, 'struct exceeds 1000 WebAssembly values', 'use an array for large collections');
+      type.laidOut = true;
+      return;
+    }
+    layoutStruct(type);
+    type.laidOut = true;
+  }
+
+  resolveType(node) {
+    if (node.kind === 'ArrayType') {
+      const elem = this.resolveType(node.elem);
+      return elem === ERROR ? ERROR : arrayOf(elem);
+    }
+    const type = PRIMITIVES[node.name] ?? this.structs.get(node.name);
+    if (type) return type;
+    this.error(node, `unknown type \`${node.name}\``, suggest(node.name, [...Object.keys(PRIMITIVES), ...this.structs.keys()]));
+    return ERROR;
+  }
+
+  declareFn(decl, isPrelude) {
+    const { name } = decl;
+    const fns = isPrelude ? this.preludeFns : this.userFns;
+    const at = (message, hint) => this.errorAt(decl.nameStart, decl.nameEnd, message, hint);
+    this.inPrelude = isPrelude;
+    this.checkReserved(name, decl.nameStart, decl.nameEnd);
+
+    const seen = new Set();
+    const params = decl.params.map((param) => {
+      if (seen.has(param.name)) this.error(param, `parameter \`${param.name}\` is declared more than once`);
+      seen.add(param.name);
+      return { name: param.name, type: this.resolveType(param.type), node: param, sym: null };
+    });
+    const ret = decl.ret ? this.resolveType(decl.ret) : VOID;
+    if (!isPrelude && name === 'memory') at('`memory` is reserved for the WebAssembly memory export', 'choose a different function name');
+    if (params.reduce((n, param) => n + slotCount(param.type), 0) > 1000) at('function exceeds 1000 WebAssembly parameters');
+
+    if (!isPrelude && (INTRINSICS.has(name) || PRIMITIVES[name])) return at(`\`${name}\` is a built-in function and cannot be redefined`);
+    if (!isPrelude && this.structs.has(name)) return at(`\`${name}\` is already defined as a struct`);
+    if (fns.has(name)) return at(`function \`${name}\` is already defined`);
+
+    if (!isPrelude && name === 'frame') {
+      const ok = ret === VOID && (params.length === 0 || (params.length === 1 && params[0].type === FLOAT));
+      if (!ok) at('`frame` must be declared as `fn frame(t: float)` or `fn frame()`', 'the host calls `frame` once per animation frame with the time in seconds');
+    }
+    if (!isPrelude && name === 'init' && (params.length > 0 || ret !== VOID)) {
+      at('`init` must be declared as `fn init()`', 'the host calls `init` once, before the first frame');
+    }
+
+    decl.info = { name, decl, params, ret, isPrelude, inlineExpr: null };
+    fns.set(name, decl.info);
+    return undefined;
+  }
+
+  checkTopLevel(ast, scope, isPrelude) {
+    this.scope = scope;
+    this.inPrelude = isPrelude;
+    this.currentFn = null;
+    this.loopDepth = 0;
+    const statements = ast.body.filter((item) => item.kind !== 'FnDecl' && item.kind !== 'StructDecl');
+    for (const stmt of statements) this.stmt(stmt);
+    return statements;
+  }
+
+  checkFn(info) {
+    const { decl } = info;
+    this.inPrelude = info.isPrelude;
+    this.scope = new Scope(info.isPrelude ? this.preludeScope : this.userScope);
+    this.currentFn = info;
+    this.loopDepth = 0;
+    for (const param of info.params) {
+      if (this.scope.vars.has(param.name)) continue;
+      param.sym = this.declare(param.name, param.type, param.node.start, param.node.end, { decl: param.node });
+    }
+    this.block(decl.body);
+    if (info.ret !== VOID && info.ret !== ERROR && !diverges(decl.body)) {
+      this.errorAt(decl.nameStart, decl.nameEnd, `function \`${info.name}\` does not return a value on every path`, `it is declared to return \`${typeName(info.ret)}\``);
+    }
+    // Functions that are a single `return <expr>;` get substituted into their callers.
+    const [only] = decl.body.body;
+    if (decl.body.body.length === 1 && only.kind === 'Return' && only.value && exprSize(only.value) <= MAX_INLINE_SIZE) {
+      info.inlineExpr = only.value;
+    }
+  }
+
+  declare(name, type, start, end, extra = {}) {
+    this.checkReserved(name, start, end);
+    if (this.scope.vars.has(name)) this.errorAt(start, end, `\`${name}\` is already declared in this scope`);
+    const sym = { name, type, isConst: false, constValue: null, loopVar: false, global: this.scope.isGlobal, decl: null, ...extra };
+    this.scope.vars.set(name, sym);
+    return sym;
+  }
+
+  // ---------------------------------------------------------------- statements
+
+  block(node) {
+    this.scope = new Scope(this.scope);
+    for (const stmt of node.body) this.stmt(stmt);
+    this.scope = this.scope.parent;
+  }
+
+  condition(node) {
+    const cond = this.expr(node);
+    if (cond.type !== BOOL && cond.type !== ERROR) {
+      const hint = isNumeric(cond.type) ? 'numbers are not implicitly truthy; compare explicitly, e.g. `x != 0`' : null;
+      this.error(cond, `expected a \`bool\` condition, found \`${typeName(cond.type)}\``, hint);
+    }
+    return cond;
+  }
+
+  stmt(s) {
+    switch (s.kind) {
+      case 'Let': {
+        s.init = this.value(s.init);
+        let { type } = s.init;
+        if (s.typeAnn) {
+          type = this.resolveType(s.typeAnn);
+          s.init = this.coerce(s.init, type);
+        }
+        s.sym = this.declare(s.name, type, s.nameStart, s.nameEnd, { isConst: s.isConst, decl: s });
+        if (s.isConst && isLiteral(s.init)) s.sym.constValue = s.init;
+        break;
+      }
+      case 'Assign':
+        this.assign(s);
+        break;
+      case 'ExprStmt':
+        s.expr = this.expr(s.expr);
+        if (s.expr.kind !== 'Call' && s.expr.type !== ERROR) this.error(s.expr, 'this expression has no effect', 'only calls and assignments can be used as statements');
+        break;
+      case 'If':
+        s.cond = this.condition(s.cond);
+        this.block(s.then);
+        if (s.else) {
+          if (s.else.kind === 'Block') this.block(s.else);
+          else this.stmt(s.else);
+        }
+        break;
+      case 'While':
+        s.cond = this.condition(s.cond);
+        this.loopDepth += 1;
+        this.block(s.body);
+        this.loopDepth -= 1;
+        break;
+      case 'For': {
+        const bound = (node) => {
+          const e = this.value(node);
+          if (e.type !== INT && e.type !== ERROR) this.error(e, `range bounds must be \`int\`, found \`${typeName(e.type)}\``);
+          return e;
+        };
+        s.from = bound(s.from);
+        s.to = bound(s.to);
+        this.scope = new Scope(this.scope);
+        s.sym = this.declare(s.name, INT, s.nameStart, s.nameEnd, { loopVar: true, decl: s });
+        this.loopDepth += 1;
+        this.block(s.body);
+        this.loopDepth -= 1;
+        this.scope = this.scope.parent;
+        break;
+      }
+      case 'Return': {
+        if (s.value) s.value = this.value(s.value);
+        const fn = this.currentFn;
+        if (!fn) {
+          this.error(s, '`return` can only be used inside a function');
+        } else if (fn.ret === VOID) {
+          if (s.value) this.error(s.value, `function \`${fn.name}\` does not return a value`, 'add a return type, e.g. `-> float`');
+        } else if (!s.value) {
+          this.error(s, `function \`${fn.name}\` must return a \`${typeName(fn.ret)}\``);
+        } else {
+          s.value = this.coerce(s.value, fn.ret);
+        }
+        break;
+      }
+      case 'Break':
+      case 'Continue':
+        if (this.loopDepth === 0) this.error(s, `\`${s.kind.toLowerCase()}\` can only be used inside a loop`);
+        break;
+      case 'Block':
+        this.block(s);
+        break;
+      default:
+        throw new Error(`unknown statement ${s.kind}`);
+    }
+  }
+
+  assign(s) {
+    s.target = this.target(s.target, s.target);
+    s.value = this.value(s.value);
+    const to = s.target.type;
+    if (s.op === '=') {
+      s.value = this.coerce(s.value, to);
+      return;
+    }
+    // `a op= b` is checked as `a = a op b`, with the target evaluated only once.
+    s.targetRef = { kind: 'TargetRef', type: to, place: null, start: s.target.start, end: s.target.end };
+    const combined = this.binary({ kind: 'Binary', op: s.op.slice(0, -1), left: s.targetRef, right: s.value, start: s.start, end: s.end });
+    if (combined.type !== to && combined.type !== ERROR && to !== ERROR) {
+      this.error(s.value, `cannot assign \`${typeName(combined.type)}\` to \`${typeName(to)}\``, combined.type === FLOAT && to === INT ? 'convert explicitly with `int(...)`' : null);
+    }
+    s.compound = combined;
+  }
+
+  /** Checks the left-hand side of an assignment. `root` is the whole target, for error reporting. */
+  target(node, root) {
+    switch (node.kind) {
+      case 'Ident': {
+        const sym = this.resolve(node);
+        if (sym && sym.loopVar) this.error(root, `cannot assign to loop variable \`${sym.name}\``);
+        else if (sym && sym.isConst) this.error(root, `cannot assign to constant \`${sym.name}\``, `declare it with \`let\` to make it mutable`);
+        return node;
+      }
+      case 'Field':
+        node.object = this.target(node.object, root);
+        return this.field(node);
+      case 'Index':
+        return this.expr(node);
+      default:
+        this.error(root, 'cannot assign to this expression', 'only variables, fields and array elements can be assigned');
+        return this.expr(node);
+    }
+  }
+
+  // ---------------------------------------------------------------- expressions
+
+  literal(type, value, at) {
+    if (type === BOOL) return { kind: 'Bool', value, type, start: at.start, end: at.end };
+    return { kind: 'Num', value, isFloat: type === FLOAT, type, start: at.start, end: at.end };
+  }
+
+  cast(node, to) {
+    if (node.kind === 'Num' || node.kind === 'Bool') {
+      if (to === FLOAT) return this.literal(FLOAT, node.value, node);
+      if (node.kind === 'Bool') return this.literal(INT, node.value ? 1 : 0, node);
+      const truncated = Number.isNaN(node.value) ? 0 : Math.max(-2147483648, Math.min(2147483647, Math.trunc(node.value))) | 0;
+      return this.literal(INT, truncated, node);
+    }
+    return { kind: 'Cast', expr: node, type: to, start: node.start, end: node.end };
+  }
+
+  /** Converts `node` to type `to`, widening `int` to `float` implicitly; anything else is an error. */
+  coerce(node, to) {
+    const from = node.type;
+    if (from === to || from === ERROR || to === ERROR) return node;
+    if (from === INT && to === FLOAT) return this.cast(node, FLOAT);
+    const hint = from === FLOAT && to === INT ? 'convert explicitly with `int(...)`' : null;
+    this.error(node, `expected \`${typeName(to)}\`, found \`${typeName(from)}\``, hint);
+    return node;
+  }
+
+  /** An expression that must produce a value. */
+  value(node) {
+    const e = this.expr(node);
+    if (e.type === VOID) {
+      this.error(e, e.kind === 'Call' ? `\`${e.callee}\` does not return a value` : 'this expression has no value');
+      e.type = ERROR;
+    }
+    return e;
+  }
+
+  resolve(node) {
+    const sym = this.inPrelude || !node.name.startsWith('__') ? this.scope.lookup(node.name) : null;
+    if (!sym) {
+      const isFn = this.userFns.has(node.name) || this.preludeFns.has(node.name) || INTRINSICS.has(node.name);
+      const hint = isFn ? `\`${node.name}\` is a function; call it with \`${node.name}(...)\`` : suggest(node.name, this.scope.names());
+      this.error(node, `undefined variable \`${node.name}\``, hint);
+      node.type = ERROR;
+      return null;
+    }
+    node.sym = sym;
+    node.type = sym.type;
+    return sym;
+  }
+
+  expr(node) {
+    switch (node.kind) {
+      case 'Num':
+        node.type = node.isFloat ? FLOAT : INT;
+        return node;
+      case 'Bool':
+        node.type = BOOL;
+        return node;
+      case 'Str':
+        this.error(node, 'strings can only be used as arguments to `print`');
+        node.type = ERROR;
+        return node;
+      case 'Ident': {
+        const sym = this.resolve(node);
+        return sym && sym.constValue ? this.literal(sym.type, sym.constValue.value, node) : node;
+      }
+      case 'Unary':
+        return this.unary(node);
+      case 'Binary':
+        node.left = this.value(node.left);
+        node.right = this.value(node.right);
+        return this.binary(node);
+      case 'Ternary':
+        return this.ternary(node);
+      case 'Call':
+        return this.call(node);
+      case 'Index': {
+        node.object = this.value(node.object);
+        node.index = this.value(node.index);
+        const objectType = node.object.type;
+        if (node.index.type !== INT && node.index.type !== ERROR) {
+          this.error(node.index, `array index must be \`int\`, found \`${typeName(node.index.type)}\``, node.index.type === FLOAT ? 'convert explicitly with `int(...)`' : null);
+        }
+        if (objectType.kind === 'array') {
+          node.type = objectType.elem;
+        } else {
+          if (objectType !== ERROR) this.error(node.object, `cannot index into a value of type \`${typeName(objectType)}\``);
+          node.type = ERROR;
+        }
+        return node;
+      }
+      case 'Field':
+        node.object = this.value(node.object);
+        return this.field(node);
+      case 'ArrayRepeat': {
+        node.value = this.value(node.value);
+        node.count = this.value(node.count);
+        if (node.count.type !== INT && node.count.type !== ERROR) this.error(node.count, `array length must be \`int\`, found \`${typeName(node.count.type)}\``);
+        node.type = node.value.type === ERROR ? ERROR : arrayOf(node.value.type);
+        return node;
+      }
+      case 'ArrayLit': {
+        node.elements = node.elements.map((element) => this.value(element));
+        if (node.elements.length === 0) {
+          this.error(node, 'cannot infer the element type of an empty array', 'write `[0; n]` to create an array of `n` zeroes');
+          node.type = ERROR;
+          return node;
+        }
+        const types = node.elements.map((element) => element.type);
+        const elem = types.every(isNumeric) && types.includes(FLOAT) ? FLOAT : types.find((type) => type !== ERROR) ?? ERROR;
+        node.elements = node.elements.map((element) => this.coerce(element, elem));
+        node.type = elem === ERROR ? ERROR : arrayOf(elem);
+        return node;
+      }
+      default:
+        throw new Error(`unknown expression ${node.kind}`);
+    }
+  }
+
+  field(node) {
+    const type = node.object.type;
+    node.type = ERROR;
+    if (type === ERROR) return node;
+    if (type.kind !== 'struct') {
+      const hint = type.kind === 'array' && (node.name === 'len' || node.name === 'length') ? 'use `len(array)` to get the length of an array' : null;
+      this.errorAt(node.nameStart, node.nameEnd, `type \`${typeName(type)}\` has no fields`, hint);
+      return node;
+    }
+    const field = type.fields.find((candidate) => candidate.name === node.name);
+    if (!field) {
+      const names = type.fields.map((candidate) => candidate.name);
+      const hint = suggest(node.name, names) ?? `its fields are ${names.map((name) => `\`${name}\``).join(', ')}`;
+      this.errorAt(node.nameStart, node.nameEnd, `struct \`${type.name}\` has no field \`${node.name}\``, hint);
+      return node;
+    }
+    node.field = field;
+    node.type = field.type;
+    return node;
+  }
+
+  unary(node) {
+    node.operand = this.value(node.operand);
+    const { operand, op } = node;
+    const type = operand.type;
+    node.type = type;
+    if (type === ERROR) return node;
+    if (op === '-') {
+      if (operand.kind === 'Num') return this.literal(type, type === INT ? -operand.value | 0 : -operand.value, node);
+      if (isNumeric(type)) return node;
+      if (isVector(type)) {
+        node.lifted = true;
+        return node;
+      }
+    } else if (op === '!') {
+      if (operand.kind === 'Bool') return this.literal(BOOL, !operand.value, node);
+      if (type === BOOL) return node;
+    } else if (type === INT) {
+      return operand.kind === 'Num' ? this.literal(INT, ~operand.value, node) : node;
+    }
+    this.error(node, `operator \`${op}\` cannot be applied to \`${typeName(type)}\``);
+    node.type = ERROR;
+    return node;
+  }
+
+  /** Types a binary node whose operands are already checked. */
+  binary(node) {
+    const { op } = node;
+    const lt = node.left.type;
+    const rt = node.right.type;
+    const yieldsBool = ORDERING.has(op) || EQUALITY.has(op) || LOGICAL.has(op);
+    if (lt === ERROR || rt === ERROR) {
+      node.type = yieldsBool ? BOOL : ERROR;
+      return node;
+    }
+    const mismatch = (hint = null) => {
+      this.error(node, `operator \`${op}\` cannot be applied to \`${typeName(lt)}\` and \`${typeName(rt)}\``, hint);
+      node.type = yieldsBool ? BOOL : ERROR;
+      return node;
+    };
+    const unifyNumeric = () => {
+      const type = lt === FLOAT || rt === FLOAT ? FLOAT : INT;
+      node.left = this.coerce(node.left, type);
+      node.right = this.coerce(node.right, type);
+      return type;
+    };
+
+    if (LOGICAL.has(op)) {
+      if (lt !== BOOL || rt !== BOOL) return mismatch();
+      node.type = BOOL;
+    } else if (BITWISE.has(op)) {
+      if (lt !== INT || rt !== INT) return mismatch(lt === BOOL && rt === BOOL ? `use \`${op}${op}\` for booleans` : null);
+      node.type = INT;
+    } else if (isNumeric(lt) && isNumeric(rt)) {
+      const type = unifyNumeric();
+      node.type = yieldsBool ? BOOL : type;
+    } else if (EQUALITY.has(op) && lt === BOOL && rt === BOOL) {
+      node.type = BOOL;
+    } else if (ARITHMETIC.has(op) && (isVector(lt) || isVector(rt))) {
+      // Arithmetic lifts component-wise over all-float structs: `v + w`, `v * 2.0`, `1.0 / v`.
+      if (isVector(lt) && isVector(rt) ? lt !== rt : !(isNumeric(lt) || isNumeric(rt))) return mismatch();
+      if (isNumeric(lt)) node.left = this.coerce(node.left, FLOAT);
+      if (isNumeric(rt)) node.right = this.coerce(node.right, FLOAT);
+      node.type = isVector(lt) ? lt : rt;
+      node.lifted = true;
+      return node;
+    } else {
+      const structs = lt.kind === 'struct' || rt.kind === 'struct';
+      return mismatch(structs && ARITHMETIC.has(op) ? 'arithmetic is only defined for structs whose fields are all `float`' : null);
+    }
+    return this.fold(node);
+  }
+
+  fold(node) {
+    const { left, right, op } = node;
+    if (!isLiteral(left) || !isLiteral(right)) return node;
+    const a = left.value;
+    const b = right.value;
+    if (LOGICAL.has(op)) return this.literal(BOOL, op === '&&' ? a && b : a || b, node);
+    if (ORDERING.has(op) || EQUALITY.has(op)) return this.literal(BOOL, compare(op, a, b), node);
+    if (left.type === FLOAT) return this.literal(FLOAT, foldFloat(op, a, b), node);
+    if ((op === '/' || op === '%') && b === 0) {
+      this.error(node, 'division by zero');
+      return node;
+    }
+    if (op === '/' && a === -2147483648 && b === -1) return node;
+    return this.literal(INT, foldInt(op, a, b), node);
+  }
+
+  ternary(node) {
+    node.cond = this.condition(node.cond);
+    node.then = this.value(node.then);
+    node.else = this.value(node.else);
+    const a = node.then.type;
+    const b = node.else.type;
+    if (a === ERROR || b === ERROR) {
+      node.type = a === ERROR ? b : a;
+      return node;
+    }
+    if (a !== b && !(isNumeric(a) && isNumeric(b))) {
+      this.error(node, `the branches of \`?:\` have different types: \`${typeName(a)}\` and \`${typeName(b)}\``);
+      node.type = ERROR;
+      return node;
+    }
+    node.type = a === b ? a : FLOAT;
+    node.then = this.coerce(node.then, node.type);
+    node.else = this.coerce(node.else, node.type);
+    if (node.cond.kind === 'Bool') return node.cond.value ? node.then : node.else;
+    return node;
+  }
+
+  // ---------------------------------------------------------------- calls
+
+  call(node) {
+    const name = node.callee;
+    const at = (message, hint) => this.errorAt(node.calleeStart, node.calleeEnd, message, hint);
+    const fn = (!this.inPrelude && this.userFns.get(name)) || null;
+    const struct = fn || this.inPrelude ? null : this.structs.get(name);
+    const isIntrinsic = INTRINSICS.has(name) || (this.inPrelude && INTERNAL_INTRINSICS.has(name));
+
+    if (!fn && !struct && isIntrinsic) return this.intrinsic(node);
+    const callee = fn ?? (struct ? null : this.preludeFns.get(name));
+    node.args = node.args.map((arg) => this.value(arg));
+
+    if (struct) {
+      node.target = { kind: 'struct', type: struct };
+      node.type = struct;
+      if (this.arity(node, struct.fields.length, `struct \`${name}\` has`, 'field')) {
+        node.args = node.args.map((arg, i) => this.coerce(arg, struct.fields[i].type));
+      }
+      return node;
+    }
+    if (!callee) {
+      const known = [...this.userFns.keys(), ...this.preludeFns.keys(), ...INTRINSICS, ...this.structs.keys()];
+      const hint = this.scope.lookup(name) ? `\`${name}\` is a variable, not a function` : suggest(name, known);
+      at(`undefined function \`${name}\``, hint);
+      node.type = ERROR;
+      return node;
+    }
+    node.target = { kind: 'fn', fn: callee };
+    node.type = callee.ret;
+    if (this.arity(node, callee.params.length, `\`${name}\` takes`, 'argument')) {
+      node.args = node.args.map((arg, i) => this.coerce(arg, callee.params[i].type));
+    }
+    return node;
+  }
+
+  arity(node, expected, subject, noun) {
+    if (node.args.length === expected) return true;
+    this.errorAt(node.calleeStart, node.end, `${subject} ${expected} ${noun}${expected === 1 ? '' : 's'}, but ${node.args.length} ${node.args.length === 1 ? 'was' : 'were'} given`);
+    return false;
+  }
+
+  intrinsic(node) {
+    const name = node.callee;
+    node.target = { kind: 'intrinsic', name };
+    const takes = (n) => this.arity(node, n, `\`${name}\` takes`, 'argument');
+    const allTo = (type) => { node.args = node.args.map((arg) => this.coerce(arg, type)); };
+
+    if (name === 'print') {
+      node.args = node.args.map((arg) => {
+        if (arg.kind !== 'Str') return this.value(arg);
+        arg.type = STR;
+        return arg;
+      });
+      node.type = VOID;
+      return node;
+    }
+
+    node.args = node.args.map((arg) => this.value(arg));
+    const [first] = node.args;
+    const types = node.args.map((arg) => arg.type);
+    const broken = types.includes(ERROR);
+
+    switch (name) {
+      case 'int':
+      case 'float': {
+        const to = name === 'int' ? INT : FLOAT;
+        node.type = to;
+        if (!takes(1) || broken) return node;
+        if (first.type === to) return first;
+        if (isNumeric(first.type) || (to === INT && first.type === BOOL)) return this.cast(first, to);
+        this.error(first, `cannot convert \`${typeName(first.type)}\` to \`${name}\``);
+        return node;
+      }
+      case 'abs':
+        node.type = takes(1) ? first.type : ERROR;
+        if (node.type !== ERROR && !isNumeric(first.type)) {
+          this.error(first, `\`abs\` expects a number, found \`${typeName(first.type)}\``);
+          node.type = ERROR;
+        }
+        return node;
+      case 'min':
+      case 'max':
+        node.type = ERROR;
+        if (!takes(2) || broken) return node;
+        if (!types.every(isNumeric)) {
+          this.error(node, `\`${name}\` expects two numbers, found \`${typeName(types[0])}\` and \`${typeName(types[1])}\``);
+          return node;
+        }
+        node.type = types.includes(FLOAT) ? FLOAT : INT;
+        allTo(node.type);
+        return node;
+      case 'len':
+        node.type = INT;
+        if (takes(1) && !broken && first.type.kind !== 'array') this.error(first, `\`len\` expects an array, found \`${typeName(first.type)}\``);
+        return node;
+      case 'pixel':
+        node.type = VOID;
+        if (takes(3)) allTo(INT);
+        return node;
+      case 'clock':
+        node.type = FLOAT;
+        takes(0);
+        return node;
+      case '__alloc':
+        node.type = INT;
+        return node;
+      case '__store32':
+      case '__bad_screen':
+        node.type = VOID;
+        return node;
+      default:
+        node.type = FLOAT;
+        if (takes(NATIVE_MATH[name] ? 1 : HOST_MATH[name])) allTo(FLOAT);
+        return node;
+    }
+  }
+}
+
+/**
+ * Resolves names and types across the prelude and the user program, annotating the AST in place.
+ * Returns the pieces the code generator needs.
+ */
+function check(prelude, program, diagnostics) {
+  return new Checker(diagnostics).run(prelude, program);
+}
+
+Object.assign(exports, { check, isLiteral });
+};
+__modules["src/compiler/types.js"] = function (module, exports, require) {
+// Flint's type model. Every type is interned, so two types are equal iff they are identical.
+//
+// A value of any type is represented by a fixed list of WebAssembly values ("slots"): a struct is
+// simply its fields laid side by side, and an array is a (pointer, length) pair. Structs therefore
+// live in wasm locals and are passed and returned by value at zero cost.
+
+const INT = { kind: 'int' };
+const FLOAT = { kind: 'float' };
+const BOOL = { kind: 'bool' };
+const VOID = { kind: 'void' };
+const STR = { kind: 'str' };
+/** The type of an expression that already produced a diagnostic; compatible with everything. */
+const ERROR = { kind: 'error' };
+
+const arrayTypes = new WeakMap();
+
+function arrayOf(elem) {
+  let type = arrayTypes.get(elem);
+  if (!type) {
+    type = { kind: 'array', elem };
+    arrayTypes.set(elem, type);
+  }
+  return type;
+}
+
+function makeStruct(name) {
+  return { kind: 'struct', name, fields: [], slots: [], leaves: [], size: 0 };
+}
+
+const ARRAY_LEAVES = [{ wasm: 'i32', offset: 0, path: '.ptr' }, { wasm: 'i32', offset: 4, path: '.len' }];
+
+/** The scalar leaves of a type: wasm value type, byte offset within the in-memory layout, and a debug path. */
+function leavesOf(type) {
+  switch (type.kind) {
+    case 'int':
+    case 'bool':
+      return [{ wasm: 'i32', offset: 0, path: '' }];
+    case 'float':
+      return [{ wasm: 'f64', offset: 0, path: '' }];
+    case 'array':
+      return ARRAY_LEAVES;
+    case 'struct':
+      return type.leaves;
+    default:
+      return [];
+  }
+}
+
+function sizeOf(type) {
+  switch (type.kind) {
+    case 'int':
+    case 'bool':
+      return 4;
+    case 'float':
+    case 'array':
+      return 8;
+    case 'struct':
+      return type.size;
+    default:
+      return 0;
+  }
+}
+
+function slotCount(type) {
+  return leavesOf(type).length;
+}
+
+/** Computes field slot indices and byte offsets once all field types are known. */
+function layoutStruct(type) {
+  let offset = 0;
+  type.leaves = [];
+  for (const field of type.fields) {
+    field.slot = type.leaves.length;
+    field.offset = offset;
+    for (const leaf of leavesOf(field.type)) {
+      type.leaves.push({ wasm: leaf.wasm, offset: offset + leaf.offset, path: `.${field.name}${leaf.path}` });
+    }
+    offset += sizeOf(field.type);
+  }
+  type.size = offset;
+  type.slots = type.leaves.map((leaf) => leaf.wasm);
+}
+
+const isNumeric = (type) => type === INT || type === FLOAT;
+
+/** A struct made only of floats; arithmetic operators apply to these component-wise. */
+const isVector = (type) => type.kind === 'struct' && type.leaves.length > 0 && type.leaves.every((leaf) => leaf.wasm === 'f64');
+
+function typeName(type) {
+  switch (type.kind) {
+    case 'array':
+      return `[${typeName(type.elem)}]`;
+    case 'struct':
+      return type.name;
+    case 'str':
+      return 'string';
+    case 'error':
+      return '{unknown}';
+    default:
+      return type.kind;
+  }
+}
+
+Object.assign(exports, { arrayOf, makeStruct, leavesOf, sizeOf, slotCount, layoutStruct, typeName, INT, FLOAT, BOOL, VOID, STR, ERROR, isNumeric, isVector });
+};
+__modules["src/compiler/builtins.js"] = function (module, exports, require) {
+/** Maths functions with a dedicated WebAssembly instruction. */
+const NATIVE_MATH = { sqrt: 'f64.sqrt', floor: 'f64.floor', ceil: 'f64.ceil', trunc: 'f64.trunc' };
+
+/** Maths functions imported from the host; the value is the number of arguments. */
+const HOST_MATH = { sin: 1, cos: 1, tan: 1, asin: 1, acos: 1, atan: 1, exp: 1, log: 1, atan2: 2, pow: 2 };
+
+/** Functions the compiler implements itself. They cannot be redefined. */
+const INTRINSICS = new Set([...Object.keys(NATIVE_MATH), ...Object.keys(HOST_MATH), 'abs', 'min', 'max', 'len', 'print', 'pixel', 'int', 'float', 'clock']);
+
+/** Low-level intrinsics that only the prelude may call. */
+const INTERNAL_INTRINSICS = new Set(['__alloc', '__store32', '__bad_screen']);
+
+/** Signatures of every function a compiled module may import from the `env` module. */
+const HOST_IMPORTS = {
+  oob: [['i32', 'i32', 'i32'], []],
+  bad_alloc: [['i32'], []],
+  bad_screen: [['i32', 'i32'], []],
+  print_i32: [['i32'], []],
+  print_f64: [['f64'], []],
+  print_bool: [['i32'], []],
+  print_str: [['i32', 'i32'], []],
+  print_end: [[], []],
+  clock: [[], ['f64']],
+};
+for (const [name, arity] of Object.entries(HOST_MATH)) HOST_IMPORTS[name] = [new Array(arity).fill('f64'), ['f64']];
+
+/**
+ * The standard library, written in Flint itself and compiled alongside every program.
+ * Only the parts a program actually reaches end up in its binary.
+ */
+const PRELUDE = `
+let __fb = 0;
+let __w = 0;
+let __h = 0;
+let __mx = 0.0;
+let __my = 0.0;
+let __mb = 0;
+let __seed = 0x2F6E2B1;
+
+fn screen(w: int, h: int) {
+  // Check before multiplying, since int arithmetic wraps.
+  if w <= 0 || h <= 0 || w > 268435455 / h { __bad_screen(w, h); return; }
+  __fb = __alloc(w * h * 4);
+  __w = w;
+  __h = h;
+}
+fn width() -> int { return __w; }
+fn height() -> int { return __h; }
+fn clear(color: int) {
+  let end = __fb + __w * __h * 4;
+  let p = __fb;
+  while p < end { __store32(p, color); p += 4; }
+}
+
+fn mouse_x() -> float { return __mx; }
+fn mouse_y() -> float { return __my; }
+fn mouse_down() -> bool { return __mb != 0; }
+
+fn clamp(x: float, lo: float, hi: float) -> float { return min(max(x, lo), hi); }
+fn mix(a: float, b: float, t: float) -> float { return a + (b - a) * t; }
+fn fract(x: float) -> float { return x - floor(x); }
+fn round(x: float) -> float { return floor(x + 0.5); }
+fn sign(x: float) -> float { return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0; }
+fn step(edge: float, x: float) -> float { return x < edge ? 0.0 : 1.0; }
+fn smoothstep(lo: float, hi: float, x: float) -> float {
+  let t = clamp((x - lo) / (hi - lo), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+fn rgb(r: float, g: float, b: float) -> int {
+  return 0xFF000000 | int(clamp(b, 0.0, 1.0) * 255.0 + 0.5) << 16 | int(clamp(g, 0.0, 1.0) * 255.0 + 0.5) << 8 | int(clamp(r, 0.0, 1.0) * 255.0 + 0.5);
+}
+
+fn seed(n: int) { __seed = n == 0 ? 0x2F6E2B1 : n; }
+fn rand_int() -> int {
+  __seed = __seed ^ __seed << 13;
+  __seed = __seed ^ __seed >>> 17;
+  __seed = __seed ^ __seed << 5;
+  return __seed;
+}
+fn rand() -> float { return float(rand_int() >>> 8) / 16777216.0; }
+`;
+
+/** Names worth highlighting in an editor. */
+const BUILTIN_NAMES = new Set([...INTRINSICS, ...[...PRELUDE.matchAll(/^fn (\w+)/gm)].map((m) => m[1])]);
+
+Object.assign(exports, { NATIVE_MATH, HOST_MATH, INTRINSICS, INTERNAL_INTRINSICS, HOST_IMPORTS, PRELUDE, BUILTIN_NAMES });
+};
+__modules["src/compiler/codegen.js"] = function (module, exports, require) {
+const { INT: INT, FLOAT: FLOAT, BOOL: BOOL, STR: STR, leavesOf: leavesOf, sizeOf: sizeOf, slotCount: slotCount, typeName: typeName } = require("src/compiler/types.js");
+const { NATIVE_MATH: NATIVE_MATH, HOST_IMPORTS: HOST_IMPORTS } = require("src/compiler/builtins.js");
+const { isLiteral: isLiteral } = require("src/compiler/checker.js");
+
+const PAGE_SIZE = 65536;
+const MAX_PAGES = 16384; // 1 GiB
+const MAX_ALLOC = 0x3fffffff;
+const DATA_BASE = 8; // address 0 is never handed out
+const MAX_INLINE_DEPTH = 8;
+
+const INT_OPS = {
+  '+': 'i32.add', '-': 'i32.sub', '*': 'i32.mul', '/': 'i32.div_s', '%': 'i32.rem_s',
+  '&': 'i32.and', '|': 'i32.or', '^': 'i32.xor', '<<': 'i32.shl', '>>': 'i32.shr_s', '>>>': 'i32.shr_u',
+  '==': 'i32.eq', '!=': 'i32.ne', '<': 'i32.lt_s', '<=': 'i32.le_s', '>': 'i32.gt_s', '>=': 'i32.ge_s',
+};
+const FLOAT_OPS = {
+  '+': 'f64.add', '-': 'f64.sub', '*': 'f64.mul', '/': 'f64.div',
+  '==': 'f64.eq', '!=': 'f64.ne', '<': 'f64.lt', '<=': 'f64.le', '>': 'f64.gt', '>=': 'f64.ge',
+};
+
+const isZeroLiteral = (node) => isLiteral(node) && (node.kind === 'Bool' ? !node.value : Object.is(node.value, 0));
+const slotNames = (name, type) => leavesOf(type).map((leaf) => `${name}${leaf.path}`);
+
+/** True if evaluating `node` may run arbitrary user code (and so may write to globals or memory). */
+function hasCall(node) {
+  switch (node.kind) {
+    case 'Call':
+      return node.target.kind !== 'struct' || node.args.some(hasCall);
+    case 'Unary':
+      return hasCall(node.operand);
+    case 'Binary':
+      return hasCall(node.left) || hasCall(node.right);
+    case 'Ternary':
+      return hasCall(node.cond) || hasCall(node.then) || hasCall(node.else);
+    case 'Cast':
+      return hasCall(node.expr);
+    case 'Index':
+      return hasCall(node.object) || hasCall(node.index);
+    case 'Field':
+      return hasCall(node.object);
+    case 'ArrayRepeat':
+    case 'ArrayLit':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** For `a[i].x.y`, the innermost Index node and the byte offset of the accessed field within the element. */
+function memoryChain(node) {
+  let offset = 0;
+  let current = node;
+  while (current.kind === 'Field') {
+    offset += current.field.offset;
+    current = current.object;
+  }
+  return current.kind === 'Index' ? { index: current, offset } : null;
+}
+
+/** Collapses `local.set x; local.get x` into `local.tee x` and drops redundant line markers. */
+function peephole(code) {
+  const out = [];
+  for (const ins of code) {
+    const prev = out[out.length - 1];
+    if (prev && ins[0] === 'local.get' && prev[0] === 'local.set' && prev[1] === ins[1]) out[out.length - 1] = ['local.tee', ins[1]];
+    else if (prev && ins[0] === '@line' && prev[0] === '@line') out[out.length - 1] = ins;
+    else out.push(ins);
+  }
+  return out;
+}
+
+/** Per-function emission state: locals, a pool of scratch locals, and the control-flow label stack. */
+class FnContext {
+  constructor(params) {
+    this.params = params;
+    this.locals = [];
+    this.names = [];
+    this.code = [];
+    this.vars = new Map();
+    this.labels = [];
+    this.loops = [];
+    this.free = { i32: [], f64: [] };
+    this.held = [];
+  }
+
+  emit(...ins) { this.code.push(ins); }
+
+  local(type, name = null) {
+    const index = this.params.length + this.locals.length;
+    this.locals.push(type);
+    this.names[index] = name;
+    return index;
+  }
+
+  /** A scratch local, valid until the enclosing statement has been emitted. */
+  temp(type) {
+    const index = this.free[type].pop() ?? this.local(type);
+    this.held.push({ index, type });
+    return index;
+  }
+
+  release(mark) {
+    while (this.held.length > mark) {
+      const { index, type } = this.held.pop();
+      this.free[type].push(index);
+    }
+  }
+
+  pushLabel() {
+    const label = {};
+    this.labels.push(label);
+    return label;
+  }
+
+  depthOf(label) { return this.labels.length - 1 - this.labels.lastIndexOf(label); }
+}
+
+class Codegen {
+  constructor(checked, file, options) {
+    this.checked = checked;
+    this.file = file;
+    this.options = options;
+    this.imports = new Map();
+    this.funcs = [];
+    this.funcOf = new Map();
+    this.queue = [];
+    this.globals = [];
+    this.globalsOf = new Map();
+    this.strings = new Map();
+    this.data = [];
+    this.helpers = {};
+    this.inlining = [];
+    this.ctx = null;
+    this.userCode = true;
+    this.stmtLine = 0;
+  }
+
+  // ---------------------------------------------------------------- module-level entities
+
+  generate() {
+    for (const fn of this.checked.fns) this.funcFor(fn);
+    if (this.checked.topLevel.length > 0) {
+      const start = { kind: 'func', name: '__start', params: [], results: [], export: '__start' };
+      this.funcs.push(start);
+      this.beginFn(start, true);
+      for (const stmt of this.checked.topLevel) this.emitStmt(stmt);
+      this.finishFn(start);
+    }
+    while (this.queue.length > 0) this.compileFn(this.queue.shift());
+
+    const heapBase = (DATA_BASE + this.data.length + 7) & ~7;
+    if (this.helpers.heap) this.helpers.heap.init = heapBase;
+    return {
+      imports: [...this.imports.values()],
+      funcs: this.funcs,
+      globals: this.globals,
+      memory: { min: Math.max(1, Math.ceil(heapBase / PAGE_SIZE)), max: MAX_PAGES },
+      data: { offset: DATA_BASE, bytes: this.data },
+    };
+  }
+
+  importFn(name) {
+    let fn = this.imports.get(name);
+    if (!fn) {
+      const [params, results] = HOST_IMPORTS[name];
+      fn = { kind: 'import', module: 'env', name, params, results };
+      this.imports.set(name, fn);
+    }
+    return fn;
+  }
+
+  funcFor(info) {
+    let fn = this.funcOf.get(info);
+    if (!fn) {
+      fn = {
+        kind: 'func',
+        name: info.name,
+        params: info.params.flatMap((param) => leavesOf(param.type).map((leaf) => leaf.wasm)),
+        results: leavesOf(info.ret).map((leaf) => leaf.wasm),
+        export: info.isPrelude ? null : info.name,
+        info,
+      };
+      this.funcOf.set(info, fn);
+      this.funcs.push(fn);
+      this.queue.push(fn);
+    }
+    return fn;
+  }
+
+  addGlobal(name, type, init = 0) {
+    const global = { name, type, mutable: true, init, export: null };
+    this.globals.push(global);
+    return global;
+  }
+
+  /** The wasm globals backing a top-level variable, created on first use. */
+  globalsFor(sym) {
+    let slots = this.globalsOf.get(sym);
+    if (!slots) {
+      const names = slotNames(sym.name, sym.type);
+      slots = leavesOf(sym.type).map((leaf, i) => this.addGlobal(names[i], leaf.wasm));
+      const { init } = sym.decl;
+      if (sym.name.startsWith('__') && isLiteral(init)) slots[0].init = Number(init.value);
+      if (sym.name.startsWith('__')) slots[0].export = sym.name;
+      this.globalsOf.set(sym, slots);
+    }
+    return slots;
+  }
+
+  runtimeGlobal(name) {
+    return this.globalsFor(this.checked.preludeScope.vars.get(name))[0];
+  }
+
+  stringRef(text) {
+    let ref = this.strings.get(text);
+    if (!ref) {
+      const bytes = new TextEncoder().encode(text);
+      ref = { ptr: DATA_BASE + this.data.length, len: bytes.length };
+      for (const byte of bytes) this.data.push(byte);
+      this.strings.set(text, ref);
+    }
+    return ref;
+  }
+
+  /**
+   * `__new_array(count, elemSize) -> ptr`: a bump allocator over linear memory. Fresh memory is
+   * zeroed and never reused, so callers can skip initialising zero-filled arrays.
+   */
+  newArrayFn() {
+    if (this.helpers.newArray) return this.helpers.newArray;
+    const heap = this.addGlobal('__heap', 'i32');
+    const badAlloc = this.importFn('bad_alloc');
+    const [n, size, bytes, ptr, end] = [0, 1, 2, 3, 4];
+    const fail = [['local.get', n], ['call', badAlloc], ['unreachable']];
+    const fn = {
+      kind: 'func',
+      name: '__new_array',
+      params: ['i32', 'i32'],
+      results: ['i32'],
+      export: null,
+      locals: ['i32', 'i32', 'i32'],
+      localNames: ['n', 'size', 'bytes', 'ptr', 'end'],
+      body: [
+        ['local.get', n], ['i32.const', MAX_ALLOC], ['local.get', size], ['i32.div_u'], ['i32.gt_u'],
+        ['if', null], ...fail, ['end'],
+        ['local.get', n], ['local.get', size], ['i32.mul'], ['i32.const', 7], ['i32.add'], ['i32.const', -8], ['i32.and'], ['local.set', bytes],
+        ['global.get', heap], ['local.tee', ptr], ['local.get', bytes], ['i32.add'], ['local.tee', end],
+        ['memory.size'], ['i32.const', 16], ['i32.shl'], ['i32.gt_u'],
+        ['if', null],
+        ['local.get', end], ['memory.size'], ['i32.const', 16], ['i32.shl'], ['i32.sub'],
+        ['i32.const', PAGE_SIZE - 1], ['i32.add'], ['i32.const', 16], ['i32.shr_u'], ['memory.grow'], ['i32.const', -1], ['i32.eq'],
+        ['if', null], ...fail, ['end'],
+        ['end'],
+        ['local.get', end], ['global.set', heap],
+        ['local.get', ptr],
+      ],
+    };
+    this.funcs.push(fn);
+    this.helpers.heap = heap;
+    this.helpers.newArray = fn;
+    return fn;
+  }
+
+  // ---------------------------------------------------------------- functions
+
+  beginFn(fn, userCode) {
+    this.ctx = new FnContext(fn.params);
+    this.userCode = userCode;
+    this.stmtLine = 0;
+  }
+
+  finishFn(fn) {
+    const c = this.ctx;
+    const code = peephole(c.code);
+    let last = code.length - 1;
+    while (last >= 0 && code[last][0] === '@line') last -= 1;
+    if (last >= 0 && code[last][0] === 'return') code.splice(last, 1);
+    else if (fn.results.length > 0) code.push(['unreachable']);
+    fn.locals = c.locals;
+    fn.localNames = c.names;
+    fn.body = code;
+  }
+
+  compileFn(fn) {
+    const { info } = fn;
+    this.beginFn(fn, !info.isPrelude);
+    const c = this.ctx;
+    let index = 0;
+    for (const param of info.params) {
+      const slots = slotNames(param.name, param.type).map((name) => {
+        c.names[index] = name;
+        index += 1;
+        return index - 1;
+      });
+      c.vars.set(param.sym, slots);
+    }
+    this.emitBlock(info.decl.body);
+    this.finishFn(fn);
+  }
+
+  // ---------------------------------------------------------------- statements
+
+  emitBlock(block) {
+    for (const stmt of block.body) {
+      this.emitStmt(stmt);
+      if (stmt.kind === 'Return' || stmt.kind === 'Break' || stmt.kind === 'Continue') break;
+    }
+  }
+
+  emitStmt(s) {
+    const c = this.ctx;
+    if (s.kind === 'Block') {
+      this.emitBlock(s);
+      return;
+    }
+    const mark = c.held.length;
+    if (this.userCode) {
+      this.stmtLine = this.file.lineOf(s.start);
+      c.emit('@line', this.stmtLine);
+    }
+    switch (s.kind) {
+      case 'Let': {
+        const { sym } = s;
+        if (sym.constValue) break;
+        if (sym.global) {
+          const slots = this.globalsFor(sym);
+          // User globals are initialized in statement order, even for literals.
+          this.emitExpr(s.init);
+          for (let i = slots.length - 1; i >= 0; i -= 1) c.emit('global.set', slots[i]);
+        } else {
+          const names = slotNames(sym.name, sym.type);
+          const slots = leavesOf(sym.type).map((leaf, i) => c.local(leaf.wasm, names[i]));
+          this.emitExpr(s.init);
+          for (let i = slots.length - 1; i >= 0; i -= 1) c.emit('local.set', slots[i]);
+          c.vars.set(sym, slots);
+        }
+        break;
+      }
+      case 'Assign': {
+        const chain = memoryChain(s.target);
+        if (chain && !s.compound && slotCount(s.target.type) === 1) {
+          this.emitAddress(chain.index);
+          this.emitExpr(s.value);
+          c.emit(`${leavesOf(s.target.type)[0].wasm}.store`, chain.offset);
+          break;
+        }
+        const place = this.toPlace(s.target);
+        if (s.compound) {
+          s.targetRef.place = place;
+          this.storeTo(place, () => this.emitExpr(s.compound));
+        } else {
+          this.storeTo(place, () => this.emitExpr(s.value));
+        }
+        break;
+      }
+      case 'ExprStmt':
+        this.emitExpr(s.expr);
+        for (let i = slotCount(s.expr.type); i > 0; i -= 1) c.emit('drop');
+        break;
+      case 'If': {
+        if (s.cond.kind === 'Bool') {
+          const taken = s.cond.value ? s.then : s.else;
+          if (taken) this.emitStmt(taken);
+          break;
+        }
+        this.emitExpr(s.cond);
+        c.emit('if', null);
+        c.pushLabel();
+        this.emitBlock(s.then);
+        if (s.else) {
+          c.emit('else');
+          this.emitStmt(s.else);
+        }
+        c.emit('end');
+        c.labels.pop();
+        break;
+      }
+      case 'While': {
+        c.emit('block', null);
+        const brk = c.pushLabel();
+        c.emit('loop', null);
+        const cont = c.pushLabel();
+        if (!(s.cond.kind === 'Bool' && s.cond.value)) {
+          this.emitExpr(s.cond);
+          c.emit('i32.eqz');
+          c.emit('br_if', 1);
+        }
+        c.loops.push({ brk, cont });
+        this.emitBlock(s.body);
+        c.loops.pop();
+        c.emit('br', 0);
+        c.emit('end');
+        c.emit('end');
+        c.labels.length -= 2;
+        break;
+      }
+      case 'For': {
+        const i = c.local('i32', s.name);
+        c.vars.set(s.sym, [i]);
+        this.emitExpr(s.from);
+        c.emit('local.set', i);
+        // The upper bound is evaluated once, before the first iteration.
+        let limit = null;
+        if (!isLiteral(s.to)) {
+          limit = c.local('i32');
+          this.emitExpr(s.to);
+          c.emit('local.set', limit);
+        }
+        c.emit('block', null);
+        const brk = c.pushLabel();
+        c.emit('loop', null);
+        c.pushLabel();
+        c.emit('local.get', i);
+        if (limit === null) this.emitExpr(s.to);
+        else c.emit('local.get', limit);
+        c.emit('i32.ge_s');
+        c.emit('br_if', 1);
+        c.emit('block', null);
+        const cont = c.pushLabel();
+        c.loops.push({ brk, cont });
+        this.emitBlock(s.body);
+        c.loops.pop();
+        c.emit('end');
+        c.labels.pop();
+        c.emit('local.get', i);
+        c.emit('i32.const', 1);
+        c.emit('i32.add');
+        c.emit('local.set', i);
+        c.emit('br', 0);
+        c.emit('end');
+        c.emit('end');
+        c.labels.length -= 2;
+        break;
+      }
+      case 'Return':
+        if (s.value) this.emitExpr(s.value);
+        c.emit('return');
+        break;
+      case 'Break':
+        c.emit('br', c.depthOf(c.loops[c.loops.length - 1].brk));
+        break;
+      case 'Continue':
+        c.emit('br', c.depthOf(c.loops[c.loops.length - 1].cont));
+        break;
+      default:
+        throw new Error(`unknown statement ${s.kind}`);
+    }
+    c.release(mark);
+  }
+
+  // ---------------------------------------------------------------- places
+  //
+  // A place is somewhere a value lives: a run of wasm locals, a run of wasm globals, a region of
+  // linear memory addressed through a scratch local, or (for inlined arguments) a constant.
+
+  spill(type) {
+    const c = this.ctx;
+    const slots = leavesOf(type).map((leaf) => c.temp(leaf.wasm));
+    for (let i = slots.length - 1; i >= 0; i -= 1) c.emit('local.set', slots[i]);
+    return { kind: 'local', slots, type };
+  }
+
+  toPlace(e) {
+    const c = this.ctx;
+    switch (e.kind) {
+      case 'Ident': {
+        if (e.sym.global) return { kind: 'global', slots: this.globalsFor(e.sym), type: e.type };
+        const binding = c.vars.get(e.sym);
+        return Array.isArray(binding) ? { kind: 'local', slots: binding, type: e.type } : binding;
+      }
+      case 'TargetRef':
+        return e.place;
+      case 'Field': {
+        const object = this.toPlace(e.object);
+        const { field } = e;
+        if (object.kind === 'mem') return { kind: 'mem', addr: object.addr, offset: object.offset + field.offset, type: field.type };
+        return { kind: object.kind, slots: object.slots.slice(field.slot, field.slot + slotCount(field.type)), type: field.type };
+      }
+      case 'Index': {
+        this.emitAddress(e);
+        const addr = c.temp('i32');
+        c.emit('local.set', addr);
+        return { kind: 'mem', addr, offset: 0, type: e.type };
+      }
+      default:
+        if (isLiteral(e)) return { kind: 'const', node: e, type: e.type };
+        this.emitExpr(e);
+        return this.spill(e.type);
+    }
+  }
+
+  /** Like `toPlace`, but guarantees the value cannot change while the `later` expressions are evaluated. */
+  stablePlace(e, ...later) {
+    const place = this.toPlace(e);
+    if ((place.kind !== 'global' && place.kind !== 'mem') || !later.some(hasCall)) return place;
+    this.readPlace(place);
+    return this.spill(place.type);
+  }
+
+  readSlot(place, i) {
+    const c = this.ctx;
+    switch (place.kind) {
+      case 'local':
+        c.emit('local.get', place.slots[i]);
+        break;
+      case 'global':
+        c.emit('global.get', place.slots[i]);
+        break;
+      case 'mem': {
+        const leaf = leavesOf(place.type)[i];
+        c.emit('local.get', place.addr);
+        c.emit(`${leaf.wasm}.load`, place.offset + leaf.offset);
+        break;
+      }
+      default:
+        this.emitExpr(place.node);
+    }
+  }
+
+  readPlace(place) {
+    for (let i = 0; i < slotCount(place.type); i += 1) this.readSlot(place, i);
+  }
+
+  storeTo(place, emitValue) {
+    const c = this.ctx;
+    if (place.kind === 'mem') {
+      const leaves = leavesOf(place.type);
+      if (leaves.length === 1) {
+        c.emit('local.get', place.addr);
+        emitValue();
+        c.emit(`${leaves[0].wasm}.store`, place.offset);
+        return;
+      }
+      emitValue();
+      const value = this.spill(place.type);
+      leaves.forEach((leaf, i) => {
+        c.emit('local.get', place.addr);
+        c.emit('local.get', value.slots[i]);
+        c.emit(`${leaf.wasm}.store`, place.offset + leaf.offset);
+      });
+      return;
+    }
+    emitValue();
+    const op = place.kind === 'local' ? 'local.set' : 'global.set';
+    for (let i = place.slots.length - 1; i >= 0; i -= 1) c.emit(op, place.slots[i]);
+  }
+
+  scale(size) {
+    const c = this.ctx;
+    if (size === 1) return;
+    if ((size & (size - 1)) === 0) {
+      c.emit('i32.const', 31 - Math.clz32(size));
+      c.emit('i32.shl');
+    } else {
+      c.emit('i32.const', size);
+      c.emit('i32.mul');
+    }
+  }
+
+  lineOf(node) {
+    return this.userCode ? this.file.lineOf(node.start) : this.stmtLine;
+  }
+
+  /** Pushes the address of the element designated by an Index node, after a bounds check. */
+  emitAddress(e) {
+    const c = this.ctx;
+    const array = this.stablePlace(e.object, e.index);
+    if (this.options.boundsChecks) {
+      let index = this.toPlace(e.index);
+      if (index.kind === 'global' || index.kind === 'mem') {
+        this.readPlace(index);
+        index = this.spill(INT);
+      }
+      this.readSlot(array, 0);
+      this.readSlot(index, 0);
+      this.readSlot(array, 1);
+      c.emit('i32.ge_u');
+      c.emit('if', null);
+      this.readSlot(index, 0);
+      this.readSlot(array, 1);
+      c.emit('i32.const', this.lineOf(e));
+      c.emit('call', this.importFn('oob'));
+      c.emit('unreachable');
+      c.emit('end');
+      this.readSlot(index, 0);
+    } else {
+      this.readSlot(array, 0);
+      this.emitExpr(e.index);
+    }
+    this.scale(sizeOf(e.type));
+    c.emit('i32.add');
+  }
+
+  // ---------------------------------------------------------------- expressions
+
+  /** Emits code that leaves the value of `e` on the stack, one wasm value per slot. */
+  emitExpr(e) {
+    const c = this.ctx;
+    switch (e.kind) {
+      case 'Num':
+        c.emit(e.type === FLOAT ? 'f64.const' : 'i32.const', e.value);
+        break;
+      case 'Bool':
+        c.emit('i32.const', e.value ? 1 : 0);
+        break;
+      case 'Field':
+      case 'Index': {
+        const chain = memoryChain(e);
+        if (chain && slotCount(e.type) === 1) {
+          this.emitAddress(chain.index);
+          c.emit(`${leavesOf(e.type)[0].wasm}.load`, chain.offset);
+          break;
+        }
+        this.readPlace(this.toPlace(e));
+        break;
+      }
+      case 'Ident':
+      case 'TargetRef':
+        this.readPlace(this.toPlace(e));
+        break;
+      case 'Cast':
+        this.emitExpr(e.expr);
+        if (e.type === FLOAT) c.emit('f64.convert_i32_s');
+        else if (e.expr.type === FLOAT) c.emit('i32.trunc_sat_f64_s');
+        break;
+      case 'Unary':
+        this.emitUnary(e);
+        break;
+      case 'Binary':
+        this.emitBinary(e);
+        break;
+      case 'Ternary':
+        this.emitExpr(e.cond);
+        c.emit('if', this.blockType(e.type));
+        this.emitExpr(e.then);
+        c.emit('else');
+        this.emitExpr(e.else);
+        c.emit('end');
+        break;
+      case 'Call':
+        this.emitCall(e);
+        break;
+      case 'ArrayRepeat':
+        this.emitArrayRepeat(e);
+        break;
+      case 'ArrayLit': {
+        const elem = e.type.elem;
+        const size = sizeOf(elem);
+        const ptr = c.temp('i32');
+        c.emit('i32.const', e.elements.length);
+        c.emit('i32.const', size);
+        c.emit('call', this.newArrayFn());
+        c.emit('local.set', ptr);
+        e.elements.forEach((element, i) => {
+          this.storeTo({ kind: 'mem', addr: ptr, offset: i * size, type: elem }, () => this.emitExpr(element));
+        });
+        c.emit('local.get', ptr);
+        c.emit('i32.const', e.elements.length);
+        break;
+      }
+      default:
+        throw new Error(`unknown expression ${e.kind}`);
+    }
+  }
+
+  blockType(type) {
+    const slots = leavesOf(type).map((leaf) => leaf.wasm);
+    return slots.length === 1 ? slots[0] : { params: [], results: slots };
+  }
+
+  emitUnary(e) {
+    const c = this.ctx;
+    if (e.lifted) {
+      const place = this.toPlace(e.operand);
+      for (let i = 0; i < slotCount(e.type); i += 1) {
+        this.readSlot(place, i);
+        c.emit('f64.neg');
+      }
+    } else if (e.op === '-' && e.type === INT) {
+      c.emit('i32.const', 0);
+      this.emitExpr(e.operand);
+      c.emit('i32.sub');
+    } else {
+      this.emitExpr(e.operand);
+      if (e.op === '-') {
+        c.emit('f64.neg');
+      } else if (e.op === '!') {
+        c.emit('i32.eqz');
+      } else {
+        c.emit('i32.const', -1);
+        c.emit('i32.xor');
+      }
+    }
+  }
+
+  emitBinary(e) {
+    const c = this.ctx;
+    const { op, left, right } = e;
+    if (e.lifted) {
+      // Component-wise arithmetic over an all-float struct; a scalar operand is broadcast.
+      const a = this.stablePlace(left, right);
+      const b = this.toPlace(right);
+      for (let i = 0; i < slotCount(e.type); i += 1) {
+        this.readSlot(a, slotCount(left.type) === 1 ? 0 : i);
+        this.readSlot(b, slotCount(right.type) === 1 ? 0 : i);
+        c.emit(FLOAT_OPS[op]);
+      }
+    } else if (op === '&&' || op === '||') {
+      this.emitExpr(left);
+      c.emit('if', 'i32');
+      if (op === '&&') this.emitExpr(right);
+      else c.emit('i32.const', 1);
+      c.emit('else');
+      if (op === '&&') c.emit('i32.const', 0);
+      else this.emitExpr(right);
+      c.emit('end');
+    } else if (op === '%' && left.type === FLOAT) {
+      // a - b * trunc(a / b)
+      const a = this.stablePlace(left, right);
+      const b = this.toPlace(right);
+      this.readSlot(a, 0);
+      this.readSlot(a, 0);
+      this.readSlot(b, 0);
+      c.emit('f64.div');
+      c.emit('f64.trunc');
+      this.readSlot(b, 0);
+      c.emit('f64.mul');
+      c.emit('f64.sub');
+    } else {
+      this.emitExpr(left);
+      this.emitExpr(right);
+      if (left.type === INT && (op === '/' || op === '%') && this.userCode) {
+        const line = this.lineOf(e);
+        c.emit('@line', line);
+        // WebKit reports the function index without a byte offset. Record the
+        // source line only for divisions that can actually trap.
+        if (!isLiteral(right) || right.value === 0 || (op === '/' && right.value === -1)) {
+          const marker = this.helpers.arithLine ??= this.addGlobal('__arith_line', 'i32');
+          marker.export = marker.name;
+          c.emit('i32.const', line);
+          c.emit('global.set', marker);
+        }
+      }
+      c.emit((left.type === FLOAT ? FLOAT_OPS : INT_OPS)[op]);
+    }
+  }
+
+  emitArrayRepeat(e) {
+    const c = this.ctx;
+    const elem = e.type.elem;
+    const size = sizeOf(elem);
+    const value = isZeroLiteral(e.value) ? null : this.stablePlace(e.value, e.count);
+    const count = c.temp('i32');
+    const ptr = c.temp('i32');
+    this.emitExpr(e.count);
+    c.emit('local.tee', count);
+    c.emit('i32.const', size);
+    c.emit('call', this.newArrayFn());
+    c.emit('local.set', ptr);
+    if (value) {
+      const cursor = c.temp('i32');
+      const end = c.temp('i32');
+      c.emit('local.get', ptr);
+      c.emit('local.tee', cursor);
+      c.emit('local.get', count);
+      this.scale(size);
+      c.emit('i32.add');
+      c.emit('local.set', end);
+      c.emit('block', null);
+      c.emit('loop', null);
+      c.emit('local.get', cursor);
+      c.emit('local.get', end);
+      c.emit('i32.ge_u');
+      c.emit('br_if', 1);
+      leavesOf(elem).forEach((leaf, i) => {
+        c.emit('local.get', cursor);
+        this.readSlot(value, i);
+        c.emit(`${leaf.wasm}.store`, leaf.offset);
+      });
+      c.emit('local.get', cursor);
+      c.emit('i32.const', size);
+      c.emit('i32.add');
+      c.emit('local.set', cursor);
+      c.emit('br', 0);
+      c.emit('end');
+      c.emit('end');
+    }
+    c.emit('local.get', ptr);
+    c.emit('local.get', count);
+  }
+
+  // ---------------------------------------------------------------- calls
+
+  emitCall(e) {
+    const c = this.ctx;
+    const { target } = e;
+    if (target.kind === 'intrinsic') {
+      this.emitIntrinsic(e);
+    } else if (target.kind === 'struct') {
+      // Constructing a struct is just evaluating its fields in order.
+      for (const arg of e.args) this.emitExpr(arg);
+    } else if (target.fn.inlineExpr && !this.inlining.includes(target.fn) && this.inlining.length < MAX_INLINE_DEPTH) {
+      this.emitInline(target.fn, e.args);
+    } else {
+      for (const arg of e.args) this.emitExpr(arg);
+      c.emit('call', this.funcFor(target.fn));
+    }
+  }
+
+  /**
+   * Substitutes the body of a single-expression function at the call site. Arguments that are
+   * already locals or constants are aliased; everything else is evaluated once into scratch locals.
+   */
+  emitInline(fn, args) {
+    const c = this.ctx;
+    const bindings = args.map((arg) => {
+      if (isLiteral(arg)) return { kind: 'const', node: arg, type: arg.type };
+      if (arg.kind === 'Ident' && !arg.sym.global) return c.vars.get(arg.sym);
+      this.emitExpr(arg);
+      return this.spill(arg.type).slots;
+    });
+    const saved = fn.params.map((param) => c.vars.get(param.sym));
+    fn.params.forEach((param, i) => c.vars.set(param.sym, bindings[i]));
+    const { userCode } = this;
+    this.userCode = userCode && !fn.isPrelude;
+    this.inlining.push(fn);
+    this.emitExpr(fn.inlineExpr);
+    this.inlining.pop();
+    this.userCode = userCode;
+    fn.params.forEach((param, i) => {
+      if (saved[i] === undefined) c.vars.delete(param.sym);
+      else c.vars.set(param.sym, saved[i]);
+    });
+  }
+
+  emitIntrinsic(e) {
+    const c = this.ctx;
+    const { name } = e.target;
+    const { args } = e;
+    const pushArgs = () => { for (const arg of args) this.emitExpr(arg); };
+
+    if (NATIVE_MATH[name]) {
+      pushArgs();
+      c.emit(NATIVE_MATH[name]);
+      return;
+    }
+    switch (name) {
+      case 'abs':
+        pushArgs();
+        if (e.type === FLOAT) {
+          c.emit('f64.abs');
+        } else {
+          // (x ^ m) - m, where m is the sign of x smeared across all bits
+          const x = c.temp('i32');
+          const mask = c.temp('i32');
+          c.emit('local.tee', x);
+          c.emit('local.get', x);
+          c.emit('i32.const', 31);
+          c.emit('i32.shr_s');
+          c.emit('local.tee', mask);
+          c.emit('i32.xor');
+          c.emit('local.get', mask);
+          c.emit('i32.sub');
+        }
+        break;
+      case 'min':
+      case 'max':
+        if (e.type === FLOAT) {
+          pushArgs();
+          c.emit(`f64.${name}`);
+        } else {
+          const a = this.stablePlace(args[0], args[1]);
+          const b = this.toPlace(args[1]);
+          this.readSlot(a, 0);
+          this.readSlot(b, 0);
+          this.readSlot(a, 0);
+          this.readSlot(b, 0);
+          c.emit(name === 'min' ? 'i32.lt_s' : 'i32.gt_s');
+          c.emit('select');
+        }
+        break;
+      case 'len':
+        this.readSlot(this.toPlace(args[0]), 1);
+        break;
+      case 'clock':
+        c.emit('call', this.importFn('clock'));
+        break;
+      case 'pixel': {
+        const x = this.stablePlace(args[0], args[1], args[2]);
+        const y = this.stablePlace(args[1], args[2]);
+        const color = this.toPlace(args[2]);
+        const w = this.runtimeGlobal('__w');
+        this.readSlot(x, 0);
+        c.emit('global.get', w);
+        c.emit('i32.lt_u');
+        this.readSlot(y, 0);
+        c.emit('global.get', this.runtimeGlobal('__h'));
+        c.emit('i32.lt_u');
+        c.emit('i32.and');
+        c.emit('if', null);
+        c.emit('global.get', this.runtimeGlobal('__fb'));
+        this.readSlot(y, 0);
+        c.emit('global.get', w);
+        c.emit('i32.mul');
+        this.readSlot(x, 0);
+        c.emit('i32.add');
+        c.emit('i32.const', 2);
+        c.emit('i32.shl');
+        c.emit('i32.add');
+        this.readSlot(color, 0);
+        c.emit('i32.store', 0);
+        c.emit('end');
+        break;
+      }
+      case 'print': {
+        // Finish argument evaluation before starting the host's line. An argument
+        // may itself print, trap, or mutate an earlier argument's storage.
+        const values = args.map((arg) => {
+          if (arg.type === STR || isLiteral(arg)) return null;
+          this.emitExpr(arg);
+          return this.spill(arg.type);
+        });
+        args.forEach((arg, i) => {
+          if (i > 0) this.printText(' ');
+          if (arg.type === STR) {
+            this.printText(arg.value);
+          } else {
+            this.printValue(values[i] ?? this.toPlace(arg));
+          }
+        });
+        c.emit('call', this.importFn('print_end'));
+        break;
+      }
+      case '__bad_screen':
+        pushArgs();
+        c.emit('call', this.importFn('bad_screen'));
+        break;
+      case '__alloc':
+        pushArgs();
+        c.emit('i32.const', 1);
+        c.emit('call', this.newArrayFn());
+        break;
+      case '__store32':
+        pushArgs();
+        c.emit('i32.store', 0);
+        break;
+      default:
+        pushArgs();
+        c.emit('call', this.importFn(name));
+    }
+  }
+
+  printText(text) {
+    if (text === '') return;
+    const { ptr, len } = this.stringRef(text);
+    this.ctx.emit('i32.const', ptr);
+    this.ctx.emit('i32.const', len);
+    this.ctx.emit('call', this.importFn('print_str'));
+  }
+
+  printValue(place) {
+    const c = this.ctx;
+    const { type } = place;
+    if (type.kind === 'struct') {
+      this.printText(`${type.name}(`);
+      type.fields.forEach((field, i) => {
+        if (i > 0) this.printText(', ');
+        const sub = place.kind === 'mem'
+          ? { kind: 'mem', addr: place.addr, offset: place.offset + field.offset, type: field.type }
+          : { kind: place.kind, slots: place.slots.slice(field.slot, field.slot + slotCount(field.type)), type: field.type };
+        this.printValue(sub);
+      });
+      this.printText(')');
+    } else if (type.kind === 'array') {
+      this.printText(`[${typeName(type.elem)}; `);
+      this.readSlot(place, 1);
+      c.emit('call', this.importFn('print_i32'));
+      this.printText(']');
+    } else {
+      this.readSlot(place, 0);
+      c.emit('call', this.printerFor(type));
+    }
+  }
+
+  printerFor(type) {
+    return this.importFn(type === FLOAT ? 'print_f64' : type === BOOL ? 'print_bool' : 'print_i32');
+  }
+}
+
+/** Lowers a checked program to a WebAssembly module description (see `wasm.js` for the encoding). */
+function generate(checked, file, options) {
+  return new Codegen(checked, file, options).generate();
+}
+
+Object.assign(exports, { generate });
+};
+__modules["src/compiler/wasm.js"] = function (module, exports, require) {
+// Encodes a module description into the WebAssembly binary format.
+// Reference: https://webassembly.github.io/spec/core/binary/
+
+const VALTYPE = { i32: 0x7f, f64: 0x7c };
+
+const OPCODES = {
+  unreachable: 0x00, nop: 0x01, block: 0x02, loop: 0x03, if: 0x04, else: 0x05, end: 0x0b,
+  br: 0x0c, br_if: 0x0d, return: 0x0f, call: 0x10, drop: 0x1a, select: 0x1b,
+  'local.get': 0x20, 'local.set': 0x21, 'local.tee': 0x22, 'global.get': 0x23, 'global.set': 0x24,
+  'i32.load': 0x28, 'f64.load': 0x2b, 'i32.store': 0x36, 'f64.store': 0x39,
+  'memory.size': 0x3f, 'memory.grow': 0x40, 'i32.const': 0x41, 'f64.const': 0x44,
+  'i32.eqz': 0x45, 'i32.eq': 0x46, 'i32.ne': 0x47, 'i32.lt_s': 0x48, 'i32.lt_u': 0x49, 'i32.gt_s': 0x4a, 'i32.gt_u': 0x4b,
+  'i32.le_s': 0x4c, 'i32.le_u': 0x4d, 'i32.ge_s': 0x4e, 'i32.ge_u': 0x4f,
+  'f64.eq': 0x61, 'f64.ne': 0x62, 'f64.lt': 0x63, 'f64.gt': 0x64, 'f64.le': 0x65, 'f64.ge': 0x66,
+  'i32.add': 0x6a, 'i32.sub': 0x6b, 'i32.mul': 0x6c, 'i32.div_s': 0x6d, 'i32.div_u': 0x6e, 'i32.rem_s': 0x6f, 'i32.rem_u': 0x70,
+  'i32.and': 0x71, 'i32.or': 0x72, 'i32.xor': 0x73, 'i32.shl': 0x74, 'i32.shr_s': 0x75, 'i32.shr_u': 0x76,
+  'f64.abs': 0x99, 'f64.neg': 0x9a, 'f64.ceil': 0x9b, 'f64.floor': 0x9c, 'f64.trunc': 0x9d, 'f64.nearest': 0x9e, 'f64.sqrt': 0x9f,
+  'f64.add': 0xa0, 'f64.sub': 0xa1, 'f64.mul': 0xa2, 'f64.div': 0xa3, 'f64.min': 0xa4, 'f64.max': 0xa5,
+  'f64.convert_i32_s': 0xb7,
+};
+
+const MEMORY_ALIGN = { 'i32.load': 2, 'i32.store': 2, 'f64.load': 3, 'f64.store': 3 };
+
+function uleb(out, value) {
+  let n = value >>> 0;
+  do {
+    const byte = n & 0x7f;
+    n >>>= 7;
+    out.push(n ? byte | 0x80 : byte);
+  } while (n);
+}
+
+function sleb(out, value) {
+  let n = value | 0;
+  for (;;) {
+    const byte = n & 0x7f;
+    n >>= 7;
+    if ((n === 0 && !(byte & 0x40)) || (n === -1 && byte & 0x40)) {
+      out.push(byte);
+      return;
+    }
+    out.push(byte | 0x80);
+  }
+}
+
+const f64Buffer = new DataView(new ArrayBuffer(8));
+
+function f64(out, value) {
+  f64Buffer.setFloat64(0, value, true);
+  for (let i = 0; i < 8; i += 1) out.push(f64Buffer.getUint8(i));
+}
+
+function name(out, text) {
+  const bytes = new TextEncoder().encode(text);
+  uleb(out, bytes.length);
+  for (const byte of bytes) out.push(byte);
+}
+
+function vec(out, items, encodeItem) {
+  uleb(out, items.length);
+  for (const item of items) encodeItem(item);
+}
+
+/**
+ * Returns the module bytes plus a debug table mapping byte offsets back to source lines, which is
+ * what lets a trap deep inside the binary be reported against the line that caused it.
+ */
+function encodeModule(mod) {
+  const { imports, funcs, globals } = mod;
+  imports.forEach((fn, i) => { fn.index = i; });
+  funcs.forEach((fn, i) => { fn.index = imports.length + i; });
+  globals.forEach((global, i) => { global.index = i; });
+
+  const types = [];
+  const typeIndices = new Map();
+  const typeIndex = (params, results) => {
+    const key = `${params.join(',')}>${results.join(',')}`;
+    if (!typeIndices.has(key)) {
+      typeIndices.set(key, types.length);
+      types.push({ params, results });
+    }
+    return typeIndices.get(key);
+  };
+  for (const fn of [...imports, ...funcs]) fn.type = typeIndex(fn.params, fn.results);
+
+  const blockType = (out, type) => {
+    if (type === null) out.push(0x40);
+    else if (typeof type === 'string') out.push(VALTYPE[type]);
+    else sleb(out, typeIndex(type.params, type.results));
+  };
+
+  // Function bodies are encoded first because block types may add entries to the type section.
+  const bodies = funcs.map((fn) => {
+    const out = [];
+    const marks = [];
+    const runs = [];
+    for (const type of fn.locals) {
+      const last = runs[runs.length - 1];
+      if (last && last.type === type) last.count += 1;
+      else runs.push({ type, count: 1 });
+    }
+    vec(out, runs, (run) => {
+      uleb(out, run.count);
+      out.push(VALTYPE[run.type]);
+    });
+    for (const [op, arg] of fn.body) {
+      if (op === '@line') {
+        marks.push({ at: out.length, line: arg });
+      } else if (op === 'i32.trunc_sat_f64_s') {
+        out.push(0xfc, 0x02);
+      } else {
+        const opcode = OPCODES[op];
+        if (opcode === undefined) throw new Error(`cannot encode instruction ${op}`);
+        out.push(opcode);
+        if (op === 'block' || op === 'loop' || op === 'if') blockType(out, arg);
+        else if (op === 'br' || op === 'br_if' || op.startsWith('local.')) uleb(out, arg);
+        else if (op === 'call' || op.startsWith('global.')) uleb(out, arg.index);
+        else if (op === 'i32.const') sleb(out, arg);
+        else if (op === 'f64.const') f64(out, arg);
+        else if (op in MEMORY_ALIGN) { uleb(out, MEMORY_ALIGN[op]); uleb(out, arg); }
+        else if (op.startsWith('memory.')) out.push(0x00);
+      }
+    }
+    out.push(OPCODES.end);
+    return { bytes: out, marks };
+  });
+
+  const bytes = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const section = (id, content) => {
+    bytes.push(id);
+    uleb(bytes, content.length);
+    const base = bytes.length;
+    for (let i = 0; i < content.length; i += 1) bytes.push(content[i]);
+    return base;
+  };
+  const constExpr = (out, type, value) => {
+    out.push(type === 'f64' ? OPCODES['f64.const'] : OPCODES['i32.const']);
+    if (type === 'f64') f64(out, value);
+    else sleb(out, value);
+    out.push(OPCODES.end);
+  };
+
+  let s = [];
+  vec(s, types, (type) => {
+    s.push(0x60);
+    vec(s, type.params, (t) => s.push(VALTYPE[t]));
+    vec(s, type.results, (t) => s.push(VALTYPE[t]));
+  });
+  section(1, s);
+
+  if (imports.length > 0) {
+    s = [];
+    vec(s, imports, (fn) => {
+      name(s, fn.module);
+      name(s, fn.name);
+      s.push(0x00);
+      uleb(s, fn.type);
+    });
+    section(2, s);
+  }
+
+  s = [];
+  vec(s, funcs, (fn) => uleb(s, fn.type));
+  section(3, s);
+
+  s = [0x01, 0x01];
+  uleb(s, mod.memory.min);
+  uleb(s, mod.memory.max);
+  section(5, s);
+
+  if (globals.length > 0) {
+    s = [];
+    vec(s, globals, (global) => {
+      s.push(VALTYPE[global.type], global.mutable ? 1 : 0);
+      constExpr(s, global.type, global.init);
+    });
+    section(6, s);
+  }
+
+  const exports = [
+    { name: 'memory', kind: 0x02, index: 0 },
+    ...funcs.filter((fn) => fn.export).map((fn) => ({ name: fn.export, kind: 0x00, index: fn.index })),
+    ...globals.filter((global) => global.export).map((global) => ({ name: global.export, kind: 0x03, index: global.index })),
+  ];
+  s = [];
+  vec(s, exports, (item) => {
+    name(s, item.name);
+    s.push(item.kind);
+    uleb(s, item.index);
+  });
+  section(7, s);
+
+  s = [];
+  const bodyStarts = [];
+  vec(s, bodies, (body) => {
+    uleb(s, body.bytes.length);
+    bodyStarts.push(s.length);
+    for (let i = 0; i < body.bytes.length; i += 1) s.push(body.bytes[i]);
+  });
+  const codeBase = section(10, s);
+
+  if (mod.data.bytes.length > 0) {
+    s = [0x01, 0x00];
+    constExpr(s, 'i32', mod.data.offset);
+    uleb(s, mod.data.bytes.length);
+    for (let i = 0; i < mod.data.bytes.length; i += 1) s.push(mod.data.bytes[i]);
+    section(11, s);
+  }
+
+  // Custom "name" section, so engines show real function names in stack traces and profilers.
+  const functionNames = [];
+  vec(functionNames, [...imports, ...funcs], (fn) => {
+    uleb(functionNames, fn.index);
+    name(functionNames, fn.name);
+  });
+  s = [];
+  name(s, 'name');
+  s.push(0x01);
+  uleb(s, functionNames.length);
+  for (let i = 0; i < functionNames.length; i += 1) s.push(functionNames[i]);
+  section(0, s);
+
+  const debug = { funcs: [], lines: [] };
+  funcs.forEach((fn, i) => {
+    const start = codeBase + bodyStarts[i];
+    debug.funcs.push({ index: fn.index, name: fn.name, start, end: start + bodies[i].bytes.length });
+    for (const mark of bodies[i].marks) debug.lines.push({ offset: start + mark.at, line: mark.line });
+  });
+
+  return { bytes: new Uint8Array(bytes), debug };
+}
+
+Object.assign(exports, { encodeModule });
+};
+__modules["src/compiler/wat.js"] = function (module, exports, require) {
+// Prints a module description in the WebAssembly text format, annotated with the source lines
+// each run of instructions was generated from.
+
+const formatF64 = (value) => {
+  if (Number.isNaN(value)) return 'nan';
+  if (!Number.isFinite(value)) return value > 0 ? 'inf' : '-inf';
+  return Object.is(value, -0) ? '-0' : String(value);
+};
+
+const escapeData = (bytes) => bytes.map((byte) => (
+  byte >= 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x5c ? String.fromCharCode(byte) : `\\${byte.toString(16).padStart(2, '0')}`
+)).join('');
+
+const signature = (params, results) => [
+  ...params.map((type) => ` (param ${type})`),
+  ...(results.length > 0 ? [` (result ${results.join(' ')})`] : []),
+].join('');
+
+function localNames(fn) {
+  const used = new Set();
+  const total = fn.params.length + fn.locals.length;
+  return Array.from({ length: total }, (_, i) => {
+    const base = fn.localNames?.[i] ?? `t${i}`;
+    let unique = base;
+    for (let n = 2; used.has(unique); n += 1) unique = `${base}#${n}`;
+    used.add(unique);
+    return `$${unique}`;
+  });
+}
+
+function printWat(mod, file = null) {
+  const out = ['(module'];
+  // Imported host functions and user functions can have the same external name.
+  const functionNames = new Map();
+  const used = new Set();
+  for (const fn of [...mod.funcs, ...mod.imports]) {
+    let name = fn.name;
+    for (let n = 2; used.has(name); n += 1) name = `${fn.name}#${n}`;
+    used.add(name);
+    functionNames.set(fn, name);
+  }
+  for (const fn of mod.imports) {
+    out.push(`  (import "${fn.module}" "${fn.name}" (func $${functionNames.get(fn)}${signature(fn.params, fn.results)}))`);
+  }
+  out.push(`  (memory (export "memory") ${mod.memory.min} ${mod.memory.max})`);
+  for (const global of mod.globals) {
+    const exported = global.export ? ` (export "${global.export}")` : '';
+    const value = global.type === 'f64' ? formatF64(global.init) : global.init;
+    out.push(`  (global $${global.name}${exported} (mut ${global.type}) (${global.type}.const ${value}))`);
+  }
+  if (mod.data.bytes.length > 0) out.push(`  (data (i32.const ${mod.data.offset}) "${escapeData(mod.data.bytes)}")`);
+
+  for (const fn of mod.funcs) {
+    const names = localNames(fn);
+    const exported = fn.export ? ` (export "${fn.export}")` : '';
+    const params = fn.params.map((type, i) => ` (param ${names[i]} ${type})`).join('');
+    const results = fn.results.length > 0 ? ` (result ${fn.results.join(' ')})` : '';
+    out.push('', `  (func $${functionNames.get(fn)}${exported}${params}${results}`);
+    if (fn.locals.length > 0) {
+      out.push(`    ${fn.locals.map((type, i) => `(local ${names[fn.params.length + i]} ${type})`).join(' ')}`);
+    }
+    let depth = 2;
+    let line = 0;
+    for (const [op, arg] of fn.body) {
+      if (op === 'end' || op === 'else') depth -= 1;
+      const pad = '  '.repeat(depth);
+      if (op === '@line') {
+        if (arg !== line) out.push(`${pad};; ${arg}${file ? ` | ${file.lineText(arg).trim()}` : ''}`);
+        line = arg;
+      } else if (op === 'block' || op === 'loop' || op === 'if') {
+        const type = arg === null ? '' : ` (result ${typeof arg === 'string' ? arg : arg.results.join(' ')})`;
+        out.push(`${pad}${op}${type}`);
+      } else if (op.startsWith('local.')) {
+        out.push(`${pad}${op} ${names[arg]}`);
+      } else if (op === 'call' || op.startsWith('global.')) {
+        out.push(`${pad}${op} $${functionNames.get(arg) ?? arg.name}`);
+      } else if (op === 'f64.const') {
+        out.push(`${pad}${op} ${formatF64(arg)}`);
+      } else if (op.endsWith('.load') || op.endsWith('.store')) {
+        out.push(`${pad}${op}${arg ? ` offset=${arg}` : ''}`);
+      } else {
+        out.push(`${pad}${op}${arg === undefined ? '' : ` ${arg}`}`);
+      }
+      if (op === 'block' || op === 'loop' || op === 'if' || op === 'else') depth += 1;
+    }
+    out.push('  )');
+  }
+  out.push(')');
+  return out.join('\n');
+}
+
+Object.assign(exports, { printWat });
+};
+__modules["playground/editor.js"] = function (module, exports, require) {
+const { highlight: highlight } = require("playground/highlight.js");
+
+/**
+ * A small code editor: a transparent textarea layered over a highlighted copy
+ * of the same text, plus a line-number gutter. Errors arrive as squiggles and
+ * an error-line band. Handles Tab, Enter auto-indent, outdenting `}`, and
+ * Cmd/Ctrl+/ line comments.
+ */
+class Editor {
+  constructor(root, onChange) {
+    this.input = root.querySelector('#input');
+    this.highlightLayer = root.querySelector('#highlight-layer');
+    this.gutter = root.querySelector('#gutter');
+    this.errline = root.querySelector('#errline');
+    this.onChange = onChange;
+    this.ranges = [];
+
+    this.input.addEventListener('input', () => {
+      this.render();
+      this.onChange();
+    });
+    this.input.addEventListener('scroll', () => this.syncScroll());
+    this.input.addEventListener('keydown', (event) => this.onKeydown(event));
+  }
+
+  get value() { return this.input.value; }
+
+  set value(text) {
+    this.input.value = text;
+    this.render();
+  }
+
+  setRanges(ranges) {
+    this.ranges = ranges;
+    this.render();
+  }
+
+  render() {
+    const text = this.value;
+    const html = highlight(text, this.ranges);
+    this.highlightLayer.innerHTML = `${html}\n`;
+    this.gutter.innerHTML = text
+      .split('\n')
+      .map((_, i) => `<div data-line="${i + 1}">${i + 1}</div>`)
+      .join('');
+    const errLines = new Set(this.ranges.map((r) => r.line));
+    for (const div of this.gutter.children) {
+      div.classList.toggle('err', errLines.has(Number(div.dataset.line)));
+    }
+    const first = this.ranges[0];
+    if (first) {
+      this.errline.hidden = false;
+      this.errline.style.top = `${8 + (first.line - 1) * 19 - this.input.scrollTop}px`;
+    } else {
+      this.errline.hidden = true;
+    }
+    this.syncScroll();
+  }
+
+  syncScroll() {
+    const top = this.input.scrollTop;
+    const left = this.input.scrollLeft;
+    this.highlightLayer.scrollTop = top;
+    this.highlightLayer.scrollLeft = left;
+    this.gutter.scrollTop = top;
+    const first = this.ranges[0];
+    if (first) this.errline.style.top = `${8 + (first.line - 1) * 19 - top}px`;
+  }
+
+  /** Moves the caret to a 1-based line/column and focuses the editor. */
+  reveal(line, col) {
+    const lines = this.value.split('\n');
+    let offset = 0;
+    for (let i = 0; i < line - 1 && i < lines.length; i += 1) offset += lines[i].length + 1;
+    offset += col - 1;
+    this.input.focus();
+    this.input.setSelectionRange(offset, offset);
+    this.input.scrollTop = Math.max(0, (line - 1) * 19 - this.input.clientHeight / 2);
+    this.syncScroll();
+  }
+
+  indentAt(index) {
+    const upto = this.value.slice(0, index);
+    const lineStart = upto.lastIndexOf('\n') + 1;
+    return (/^[ \t]*/.exec(upto.slice(lineStart)) ?? [''])[0];
+  }
+
+  onKeydown(event) {
+    if (event.key === 'Escape') {
+      this.releaseTab = true;
+      return;
+    }
+    const leave = this.releaseTab && event.key === 'Tab';
+    if (event.key !== 'Shift') this.releaseTab = false;
+    if (leave || event.isComposing) return;
+    const el = this.input;
+    const { selectionStart: start, selectionEnd: end } = el;
+
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      document.execCommand('insertText', false, '  ');
+      return;
+    }
+    if (event.key === 'Enter' && start === end) {
+      event.preventDefault();
+      let indent = this.indentAt(start);
+      const before = el.value.slice(0, start).replace(/[ \t]+$/, '');
+      if (before.endsWith('{')) indent += '  ';
+      document.execCommand('insertText', false, `\n${indent}`);
+      // If the cursor sat between braces, leave a closing line behind.
+      if (el.value[el.selectionStart] === '}') {
+        const pos = el.selectionStart;
+        document.execCommand('insertText', false, `\n${indent.slice(0, -2)}`);
+        el.setSelectionRange(pos, pos);
+      }
+      return;
+    }
+    if (event.key === '}' && start === end) {
+      const lineStart = el.value.lastIndexOf('\n', start - 1) + 1;
+      if (/^[ \t]*$/.test(el.value.slice(lineStart, start)) && el.value.slice(lineStart, start).length >= 2) {
+        el.setSelectionRange(start - 2, start);
+        document.execCommand('insertText', false, '');
+        el.setSelectionRange(el.selectionStart, el.selectionStart);
+      }
+      return; // let the } insert normally
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === '/') {
+      event.preventDefault();
+      this.toggleComment();
+    }
+  }
+
+  toggleComment() {
+    const el = this.input;
+    const text = el.value;
+    const startLine = text.lastIndexOf('\n', el.selectionStart - 1) + 1;
+    let endLine = text.indexOf('\n', el.selectionEnd);
+    if (endLine === -1) endLine = text.length;
+
+
+    const lines = text.slice(startLine, endLine).split('\n');
+    const allCommented = lines.every((line) => line.trim() === '' || line.trimStart().startsWith('//'));
+    const toggled = lines.map((line) => {
+      if (line.trim() === '') return line;
+      if (allCommented) return line.replace(/^(\s*)\/\/\s?/, '$1');
+      return `${(/^[ \t]*/.exec(line))[0]}// ${line.trimStart()}`;
+    });
+    el.setSelectionRange(startLine, endLine);
+    document.execCommand('insertText', false, toggled.join('\n'));
+    el.setSelectionRange(startLine, startLine + toggled.join('\n').length);
+    this.render();
+    this.onChange();
+  }
+}
+
+Object.assign(exports, { Editor });
+};
+__modules["playground/highlight.js"] = function (module, exports, require) {
+const { tokenize: tokenize } = require("src/compiler/lexer.js");
+const { BUILTIN_NAMES: BUILTIN_NAMES } = require("src/compiler/builtins.js");
+
+const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+const TYPE_NAMES = new Set(['int', 'float', 'bool']);
+
+/**
+ * Renders source as syntax-highlighted HTML, covering every character exactly once.
+ * `ranges` (source offsets) are painted with a wavy red underline.
+ */
+function highlight(source, ranges = []) {
+  const { tokens } = tokenize(source, { trivia: true });
+  let html = '';
+  let pos = 0;
+  let rangeIndex = 0;
+
+  const paint = (text, cls) => {
+    if (!text) return;
+    const content = escapeHtml(text);
+    html += cls ? `<span class="${cls}">${content}</span>` : content;
+  };
+  const paintRange = (start, end, cls) => {
+    // Emit [start, end) in pieces, splitting at squiggle boundaries.
+    let at = start;
+    while (at < end) {
+      while (rangeIndex < ranges.length && ranges[rangeIndex].end <= at) rangeIndex += 1;
+      const range = rangeIndex < ranges.length ? ranges[rangeIndex] : null;
+      const inside = range && at >= range.start && at < range.end;
+      const next = inside ? Math.min(end, range.end) : range && range.start < end ? range.start : end;
+      paint(source.slice(at, next), inside ? 'squiggle' : cls);
+      at = next;
+    }
+  };
+
+  for (const token of tokens) {
+    if (token.kind === 'eof') break;
+    if (token.start > pos) paintRange(pos, token.start, null); // whitespace
+    let cls = null;
+    switch (token.cat) {
+      case 'kw': cls = token.value === 'true' || token.value === 'false' ? 'tk-num' : 'tk-kw'; break;
+      case 'num': cls = 'tk-num'; break;
+      case 'str': cls = 'tk-str'; break;
+      case 'comment': cls = 'tk-comment'; break;
+      case 'error': cls = 'tk-error'; break;
+      case 'ident': cls = TYPE_NAMES.has(token.value) ? 'tk-type' : BUILTIN_NAMES.has(token.value) ? 'tk-builtin' : 'tk-ident'; break;
+      default: cls = 'tk-op';
+    }
+    paintRange(token.start, token.end, cls);
+    pos = token.end;
+  }
+  paintRange(pos, source.length, null);
+  return html;
+}
+
+/** Wraps each line of `html` (from `highlight`) so lines can be targeted individually. Not needed for now. */
+function annotateWat(wat) {
+  return escapeHtml(wat).replace(/^(\s*)(;;.*)$/gm, '$1<span class="wat-line">$2</span>');
+}
+
+Object.assign(exports, { highlight, annotateWat });
+};
+__modules["playground/runner.js"] = function (module, exports, require) {
+const workerSource = require("virtual:worker").default;
+
+const TIMEOUT = 4000;
+
+// Only one request can be in flight. Discard events from superseded workers.
+class Runner {
+  constructor(callbacks) {
+    this.callbacks = callbacks;
+    this.worker = null;
+    this.playing = true;
+    this.ready = false;
+    this.timer = null;
+    this.elapsed = 0;
+    this.lastTick = null;
+    this.mouse = { x: 0, y: 0, down: false };
+  }
+
+  setPlaying(playing) {
+    this.playing = playing;
+    this.lastTick = null;
+  }
+
+  resetClock() {
+    this.elapsed = 0;
+    this.lastTick = null;
+  }
+
+  load(bytes, debug) {
+    this.stop();
+    this.lastTick = null;
+    const url = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
+    try {
+      const worker = new Worker(url);
+      this.worker = worker;
+      worker.onmessage = ({ data }) => {
+        if (worker !== this.worker) return;
+        clearTimeout(this.timer);
+        this.timer = null;
+        if (data.prints.length) this.callbacks.onPrints(data.prints);
+        if (data.type === 'error') {
+          this.fail(data);
+        } else if (data.type === 'ready') {
+          this.ready = data.hasFrame;
+          this.callbacks.onReady(data);
+          if (!data.hasFrame) this.stop();
+        } else {
+          this.callbacks.onFrame(data);
+        }
+      };
+      worker.onerror = (event) => {
+        if (worker === this.worker) this.fail({ message: event.message || 'worker failed' });
+      };
+      this.request({ type: 'load', bytes, debug });
+    } catch (err) {
+      this.fail({ message: err.message });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  stop() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = false;
+  }
+
+  fail(error) {
+    this.stop();
+    this.callbacks.onError(error);
+  }
+
+  request(message) {
+    this.worker.postMessage(message);
+    this.timer = setTimeout(() => this.fail({ message: 'No response for 4 seconds. Check for an infinite loop.' }), TIMEOUT);
+  }
+
+  tick() {
+    if (!this.playing || !this.ready || this.timer !== null) return;
+    const now = performance.now();
+    if (this.lastTick !== null) this.elapsed += (now - this.lastTick) / 1000;
+    this.lastTick = now;
+    this.request({ type: 'frame', t: this.elapsed, mx: this.mouse.x, my: this.mouse.y, down: this.mouse.down });
+  }
+}
+
+Object.assign(exports, { Runner });
+};
+require("playground/app.js");
+})();</script>
+</body>
+</html>

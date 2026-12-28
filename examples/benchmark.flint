@@ -1,0 +1,72 @@
+// No canvas here — this program just computes and prints. Flint programs can
+// be pure console tools: everything happens in `init` and top-level code,
+// and the output lands in the console panel.
+
+const LIMIT = 5000000;
+
+// Every prime below LIMIT, via the sieve of Eratosthenes.
+fn sieve(n: int) -> int {
+  let composite = [false; n + 1];
+  let count = 0;
+  for i in 2..n + 1 {
+    if composite[i] { continue; }
+    count += 1;
+    if i > n / i { continue; } // i*i would overflow 32 bits, and nothing needs marking anyway
+    let j = i * i;
+    while j <= n {
+      composite[j] = true;
+      j += i;
+    }
+  }
+  return count;
+}
+
+// The Collatz sequence: halve even numbers, triple-and-add-one odd ones.
+fn collatz_length(n: int) -> int {
+  let steps = 0;
+  let v = n;
+  while v != 1 {
+    v = v % 2 == 0 ? v / 2 : 3 * v + 1;
+    steps += 1;
+  }
+  return steps;
+}
+
+fn longest_collatz_up_to(limit: int) -> int {
+  let best = 0;
+  let best_at = 0;
+  for start in 1..limit + 1 {
+    let steps = collatz_length(start);
+    if steps > best {
+      best = steps;
+      best_at = start;
+    }
+  }
+  print("longest Collatz chain below", limit, "starts at", best_at, "and takes", best, "steps");
+  return best;
+}
+
+fn fib(n: int) -> int {
+  return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+
+fn init() {
+  let t0 = clock();
+  let count = sieve(LIMIT);
+  print("sieve:", count, "primes below", LIMIT, "in", int((clock() - t0) * 10.0) / 10.0, "ms");
+
+  t0 = clock();
+  longest_collatz_up_to(100000);
+  print("collatz:", int((clock() - t0) * 10.0) / 10.0, "ms");
+
+  t0 = clock();
+  let answer = fib(32);
+  print("fib(32) =", answer, "in", int((clock() - t0) * 10.0) / 10.0, "ms (naive recursion)");
+}
+
+// Small exercises while you watch: an animation with no canvas at all.
+fn frame(time: float) {
+  if fract(time / 3.0) < 0.02 {
+    print("still computing after", int(time), "seconds");
+  }
+}

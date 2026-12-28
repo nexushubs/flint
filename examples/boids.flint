@@ -1,0 +1,113 @@
+// A flock of 400 birds, simulated the classic way: each one steers toward
+// its neighbours' centre, matches their heading, and keeps a polite distance.
+// Those three urges, nothing more, produce the swirling murmuration you see.
+//
+// Every bird leaves a fading trail; hold the mouse down to scatter the flock
+// away from the cursor.
+
+struct Vec2 { x: float, y: float }
+struct Boid { pos: Vec2, vel: Vec2 }
+
+const W = 320;
+const H = 200;
+const N = 400;
+const SEE = 34.0;          // how far a bird sees
+const SPACE = 9.0;         // how much personal space it wants
+const MAX_SPEED = 3.2;
+
+fn dot(a: Vec2, b: Vec2) -> float { return a.x * b.x + a.y * b.y; }
+fn length(v: Vec2) -> float { return sqrt(dot(v, v)); }
+fn normalize(v: Vec2) -> Vec2 { return v / max(length(v), 1e-9); }
+fn limit(v: Vec2, cap: float) -> Vec2 { let len = length(v); return len > cap ? v * (cap / len) : v; }
+
+let flock = [Boid(Vec2(0, 0), Vec2(0, 0)); N];
+let glow = [0.0; W * H];   // trail brightness per pixel
+
+fn init() {
+  screen(W, H);
+  seed(99);
+  for i in 0..N {
+    flock[i] = Boid(Vec2(rand() * W, rand() * H), Vec2(rand() - 0.5, rand() - 0.5) * 2.0);
+  }
+}
+
+fn frame(time: float) {
+  let predator = mouse_down();
+  let mx = mouse_x();
+  let my = mouse_y();
+
+  for i in 0..N {
+    let me = flock[i];
+    let count = 0;
+    let centre = Vec2(0, 0);
+    let heading = Vec2(0, 0);
+    let push = Vec2(0, 0);
+
+    for j in 0..N {
+      if i == j { continue; }
+      let other = flock[j];
+      let away = me.pos - other.pos;
+      let dist2 = dot(away, away);
+      if dist2 > SEE * SEE { continue; }
+      count += 1;
+      centre += other.pos;
+      heading += other.vel;
+      if dist2 < SPACE * SPACE { push += away / max(dist2, 0.01); }
+    }
+
+    let steer = Vec2(0, 0);
+    if count > 0 {
+      steer += normalize(centre / count - me.pos) * 0.22;   // cohesion: drift toward the group
+      steer += normalize(heading) * 0.38;                   // alignment: match the flow
+      steer += normalize(push) * 0.85 * (length(push) > 0.0 ? 1.0 : 0.0); // separation
+    }
+    steer += Vec2(rand() - 0.5, rand() - 0.5) * 0.15;       // wander
+    if predator {
+      let away = me.pos - Vec2(mx, my);
+      let dist = length(away);
+      if dist < 60.0 { steer += normalize(away) * (1.0 - dist / 60.0) * 1.4; }
+    }
+    // Soft walls: steer inward near the edges.
+    let margin = 30.0;
+    if me.pos.x < margin { steer += Vec2(1.2 * (1.0 - me.pos.x / margin), 0); }
+    if me.pos.x > W - margin { steer += Vec2(-1.2 * (1.0 - (W - me.pos.x) / margin), 0); }
+    if me.pos.y < margin { steer += Vec2(0, 1.2 * (1.0 - me.pos.y / margin)); }
+    if me.pos.y > H - margin { steer += Vec2(0, -1.2 * (1.0 - (H - me.pos.y) / margin)); }
+
+    let vel = limit(me.vel + steer, MAX_SPEED);
+    vel = length(vel) < 0.8 ? normalize(vel) * 0.8 : vel;
+    // Never actually leave the screen.
+    let pos = me.pos + vel;
+    if pos.x < 2.0 { vel.x = abs(vel.x); pos.x = 2.0; }
+    if pos.x > W - 2.0 { vel.x = -abs(vel.x); pos.x = W - 2.0; }
+    if pos.y < 2.0 { vel.y = abs(vel.y); pos.y = 2.0; }
+    if pos.y > H - 2.0 { vel.y = -abs(vel.y); pos.y = H - 2.0; }
+    flock[i] = Boid(pos, vel);
+  }
+
+  // Trails decay, then the birds burn bright pixels into them.
+  for i in 0..len(glow) { glow[i] = glow[i] * 0.945; }
+  for i in 0..N {
+    let x = int(flock[i].pos.x);
+    let y = int(flock[i].pos.y);
+    if x >= 1 && x < W - 1 && y >= 1 && y < H - 1 {
+      glow[y * W + x] = 1.0;
+      glow[y * W + x - 1] = max(glow[y * W + x - 1], 0.6);
+      glow[y * W + x + 1] = max(glow[y * W + x + 1], 0.6);
+      glow[y * W + x - W] = max(glow[y * W + x - W], 0.6);
+      glow[y * W + x + W] = max(glow[y * W + x + W], 0.6);
+    }
+  }
+
+  for y in 0..H {
+    for x in 0..W {
+      let g = glow[y * W + x];
+      let soft = g * g * (3.0 - 2.0 * g);
+      // Deep indigo night, cool white-hot trails.
+      let r = 0.03 + 0.85 * soft;
+      let gg = 0.03 + 0.75 * soft;
+      let b = 0.1 + 0.85 * sqrt(g);
+      pixel(x, y, rgb(r, gg, b));
+    }
+  }
+}

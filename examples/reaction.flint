@@ -1,0 +1,93 @@
+// Reaction-diffusion (the Gray-Scott model): two chemicals spread across a
+// grid at different speeds while one converts the other. From nothing but a
+// local rule, spots, stripes and mazes like those on corals and animal coats
+// grow, split and compete for space.
+//
+// The feed and kill rates vary across the canvas and breathe slowly over
+// time, so each region keeps reorganising into a different kind of pattern.
+// Click or drag to seed new growth.
+
+const W = 256;
+const H = 192;
+const STEPS = 12;          // simulation steps per displayed frame
+const SPREAD_A = 1.0;
+const SPREAD_B = 0.5;
+
+let a = [1.0; W * H];
+let b = [0.0; W * H];
+let a_next = [1.0; W * H];
+let b_next = [0.0; W * H];
+
+fn seed_spot(cx: int, cy: int, radius: int) {
+  for y in max(cy - radius, 0)..min(cy + radius + 1, H) {
+    for x in max(cx - radius, 0)..min(cx + radius + 1, W) {
+      let dx = x - cx;
+      let dy = y - cy;
+      if dx * dx + dy * dy <= radius * radius { b[y * W + x] = 1.0; }
+    }
+  }
+}
+
+fn init() {
+  screen(W, H);
+  seed(11);
+  for i in 0..70 {
+    seed_spot(int(rand() * W), int(rand() * H), 2 + int(rand() * 4.0));
+  }
+}
+
+// One time step: diffuse both chemicals (a 3x3 Laplacian), then let them react.
+// The grid wraps around at the edges.
+fn simulate(time: float) {
+  for y in 0..H {
+    let row = y * W;
+    let above = (y == 0 ? H - 1 : y - 1) * W;
+    let below = (y == H - 1 ? 0 : y + 1) * W;
+    // How fast A is replenished and how fast B decays, varying over the canvas.
+    let kill_bias = float(y) / H * 0.004 + 0.0006 * sin(time * 0.25);
+    for x in 0..W {
+      let l = x == 0 ? W - 1 : x - 1;
+      let r = x == W - 1 ? 0 : x + 1;
+      let av = a[row + x];
+      let bv = b[row + x];
+      let lap_a = 0.2 * (a[row + l] + a[row + r] + a[above + x] + a[below + x]) + 0.05 * (a[above + l] + a[above + r] + a[below + l] + a[below + r]) - av;
+      let lap_b = 0.2 * (b[row + l] + b[row + r] + b[above + x] + b[below + x]) + 0.05 * (b[above + l] + b[above + r] + b[below + l] + b[below + r]) - bv;
+      let across = abs(2.0 * x / W - 1.0);
+      let feed = mix(0.028, 0.056, across);
+      let kill = mix(0.0565, 0.0625, across) + kill_bias;
+      let reaction = av * bv * bv;
+      // Clamping keeps the explicit time step stable where a seed is dropped in.
+      a_next[row + x] = clamp(av + SPREAD_A * lap_a - reaction + feed * (1.0 - av), 0.0, 1.0);
+      b_next[row + x] = clamp(bv + SPREAD_B * lap_b + reaction - (kill + feed) * bv, 0.0, 1.0);
+    }
+  }
+  // Arrays are references, so swapping the buffers is free.
+  let ta = a;
+  a = a_next;
+  a_next = ta;
+  let tb = b;
+  b = b_next;
+  b_next = tb;
+}
+
+fn frame(time: float) {
+  if mouse_down() { seed_spot(int(mouse_x()), int(mouse_y()), 4); }
+  for step in 0..STEPS { simulate(time); }
+
+  // Shade the concentration of B as if it were a height field lit from the top left.
+  for y in 0..H {
+    let row = y * W;
+    let above = max(y - 1, 0) * W;
+    let below = min(y + 1, H - 1) * W;
+    for x in 0..W {
+      let v = clamp(b[row + x] * 2.6, 0.0, 1.0);
+      let slope = b[row + max(x - 1, 0)] - b[row + min(x + 1, W - 1)] + b[above + x] - b[below + x];
+      let light = clamp(0.5 + slope * 3.2, 0.0, 1.0);
+      let glint = 0.5 * light * light * light * light * v;
+      let red = mix(0.02, 0.98, v * v) * (0.55 + 0.6 * light) + glint;
+      let green = mix(0.05, 0.62, v) * (0.55 + 0.6 * light) + glint;
+      let blue = mix(0.13, 0.25, v) * (0.75 + 0.4 * light) + glint;
+      pixel(x, y, rgb(red, green, blue));
+    }
+  }
+}
